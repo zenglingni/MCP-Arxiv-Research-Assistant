@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Git pre-push 钩子：推送前再次执行全量测试 + 质量门禁，作为合并前最后一道防线。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ -z "${PYTHON:-}" && -x ".venv/bin/python" ]]; then
+  export PYTHON=".venv/bin/python"
+fi
+
+echo "[pre-push] 执行全量测试与质量门禁..."
+bash scripts/run_tests.sh

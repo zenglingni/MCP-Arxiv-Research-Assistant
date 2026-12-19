@@ -1,80 +1,408 @@
-# MCP Arxiv Research Assistant
+# MCP Arxiv Research Assistant（DeepSeek 版）
 
-## Overview
+基于 **Model Context Protocol (MCP)**、**LangChain / LangGraph**、**FastAPI** 与 **Streamlit** 的学术论文研究助手：通过 DeepSeek 对话模型驱动 ReAct Agent，协调 arXiv 检索与 DocLing PDF 解析两个 MCP 服务，完成“检索论文 → 读取全文/预览 → 生成研究回答”的完整流程。
 
-This project demonstrates a research assistant application built using Model Context Protocol (MCP), LangChain, FastAPI, and Streamlit. It showcases how to create a modular AI system with MCP servers and Langchain.
-This demo can search and analyze scientific papers, provide linguistic analysis on documents, and create a user-friendly interface for interacting with these AI capabilities.
+- 对话模型：DeepSeek OpenAI 兼容接口（默认 `deepseek-chat`）
+- 测试底座：`pytest` 生态（`pytest-asyncio`、`pytest-cov`、`pytest-html`、`pytest-xdist`）
+- 质量保障：分层测试（单元 / 集成 / 端到端 / 安全 / 性能）+ 硬性质量门禁（行覆盖 >= 90%、分支覆盖 >= 85%）+ 本地 Git 钩子与 GitHub Actions 流水线
 
-<!-- ![search and open article](assets\search_and_open.gif)  
-![parse and answer](assets\parse_and_answer.gif) -->
-<div align="center">
-  <img src="assets/search_and_open.gif" alt="search and open article">
-  <img src="assets/parse_and_answer.gif" alt="parse and answer">
-</div>
+---
 
-## Architecture
-This demo consists of three main components:
+## 1. 功能概览
 
-1. MCP Servers:
-  - ArXiv Server: Provides tools for searching and retrieving scientific papers from ArXiv
-  - DocLing Server: Offers document linguistics tools for analyzing and understanding text
-2. FastAPI Client Server:
-  - Acts as the coordination layer between the MCP servers
-  - Implements a research assistant agent that uses tools from both MCP servers
-  - Exposes an API for interacting with the assistant
-3. Streamlit UI:
-  - Provides a user-friendly web interface
-  - Allows users to query the research assistant
-  - Displays search results, paper analyses, and other outputs
+| 能力 | 说明 |
+| --- | --- |
+| arXiv 论文检索 | MCP 工具 `search_arxiv(query, max_results)`：参数校验、检索并格式化输出标题/日期/PDF 链接/摘要 |
+| 论文全文提取 | MCP 工具 `extract_article_content(article_url)`：基于 DocLing 将 PDF 转为 Markdown，内置 SSRF 防护 |
+| 论文内容预览 | MCP 工具 `get_article_preview(article_url, chunk_size)`：按 token 上限返回开头片段 |
+| 研究问答 API | FastAPI `POST /research`：请求校验、ReAct Agent 调用、消息序列化、错误脱敏（422/503/502） |
+| 健康检查 | FastAPI `GET /health`：供 Docker Compose / 编排系统探活 |
+| 聊天界面 | Streamlit 多会话聊天 UI：会话切换/清空、多轮历史拼接、错误友好提示 |
 
-## How It Works
-1. User submits a research question or request through the Streamlit UI
-2. The request is sent to the FastAPI client server
-3. The client server uses the MultiServerMCPClient to coordinate with multiple MCP servers
-4. Based on the request, the appropriate tools are invoked (ArXiv search, document analysis, etc.)
-5. Results are processed and returned to the Streamlit UI for display
+### 架构与数据流
 
-## Getting Started
+```
+用户浏览器
+   │ 输入研究问题
+   ▼
+Streamlit UI (streamlit_app.py, 端口 8501)
+   │ HTTP POST /research {"prompt": "..."}（显式超时，可配置 RESEARCH_API_URL）
+   ▼
+FastAPI Client (client_server.py, 端口 8080)
+   │ LangGraph create_react_agent + ChatOpenAI
+   │   └─ DeepSeek 模型：DEEPSEEK_MODEL / DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL
+   │ MultiServerMCPClient（ARXIV_SERVER_URL / DOCLING_SERVER_URL）
+   ├──────────────► arXiv MCP (arxiv_server.py, 端口 8000/sse)
+   │                   └─ search_arxiv
+   └──────────────► DocLing MCP (docling_server.py, 端口 8001/sse)
+                       ├─ extract_article_content
+                       └─ get_article_preview
+```
 
-**Environment Setup**  
-Copy the template environment file:
+### 项目目录
+
+```
+.
+├── app_config.py                # 通用环境变量读取与校验（仅依赖标准库）
+├── arxiv_server.py              # arXiv MCP 服务
+├── docling_server.py            # DocLing MCP 服务（SSRF 防护、懒加载 docling/tiktoken）
+├── client_server.py             # FastAPI 协调服务 + ReAct Agent（DeepSeek 模型）
+├── streamlit_app.py             # Streamlit 聊天界面
+├── .env.template                # 环境变量模板（可提交，不含密钥）
+├── .env                         # 本地真实配置（已被 .gitignore 忽略，切勿提交）
+├── requirements.txt             # 运行时依赖（版本固定）
+├── requirements-docling.txt     # 可选重型依赖 docling（PDF OCR 解析）
+├── requirements-dev.txt         # 开发/测试依赖（运行时依赖 + pytest 生态）
+├── pyproject.toml               # pytest / coverage / 报告配置
+├── Makefile                     # 常用工程命令入口
+├── run_arxiv_server.sh          # 启动 arXiv MCP 服务
+├── run_docling_server.sh        # 启动 DocLing MCP 服务
+├── run_client.sh                # 启动 FastAPI 服务
+├── run_app.sh                   # 启动 Streamlit 界面
+├── kill_all.sh                  # 停止本地 8000/8001/8080/8501 端口服务
+├── docker/                      # 四个服务的 Dockerfile
+├── docker-compose.yml           # 一键编排（健康检查 + 依赖顺序 + 运行时注入 .env）
+├── scripts/
+│   ├── run_tests.sh             # 一键全量测试 + 覆盖率 + 质量门禁
+│   ├── check_quality_gate.py    # 质量门禁校验脚本
+│   └── generate_test_report.py  # 生成正式测试报告 reports/TEST_REPORT.md
+├── tests/                       # 分层测试体系（unit/integration/e2e/security/performance）
+├── docs/
+│   ├── TEST_DESIGN.md           # 测试设计文档
+│   └── TEST_BEST_PRACTICES.md   # 测试最佳实践指南
+├── reports/TEST_REPORT.md       # 正式测试报告（入库留档）
+├── .githooks/                   # pre-commit / pre-push 全量测试钩子
+└── .github/workflows/ci.yml     # GitHub Actions 测试与门禁流水线
+```
+
+---
+
+## 2. 环境变量说明
+
+### 2.1 DeepSeek 模型配置（`client_server.py` 使用）
+
+| 变量 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `DEEPSEEK_API_KEY` | 是 | - | DeepSeek API 密钥（在 https://platform.deepseek.com 获取） |
+| `DEEPSEEK_BASE_URL` | 否 | `https://api.deepseek.com` | DeepSeek OpenAI 兼容接口地址 |
+| `DEEPSEEK_MODEL` | 否 | `deepseek-chat` | 对话模型名称（如 `deepseek-chat`、`deepseek-reasoner`） |
+
+> 缺失 `DEEPSEEK_API_KEY` 时 `get_model()` 会快速失败并只报告变量名，不会输出密钥内容；`/research` 会返回 503。
+
+### 2.2 其他可选配置（均有默认值）
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ARXIV_SERVER_HOST` / `ARXIV_SERVER_PORT` | `0.0.0.0` / `8000` | arXiv MCP 监听地址与端口 |
+| `DOCLING_SERVER_HOST` / `DOCLING_SERVER_PORT` | `0.0.0.0` / `8001` | DocLing MCP 监听地址与端口 |
+| `CLIENT_HOST` / `CLIENT_PORT` | `0.0.0.0` / `8080` | FastAPI 监听地址与端口 |
+| `ARXIV_SERVER_URL` | `http://localhost:8000/sse` | Client 访问 arXiv MCP 的地址（Compose 注入服务名） |
+| `DOCLING_SERVER_URL` | `http://localhost:8001/sse` | Client 访问 DocLing MCP 的地址（Compose 注入服务名） |
+| `RESEARCH_API_URL` | `http://localhost:8080/research` | Streamlit 访问 FastAPI 的地址 |
+| `RESEARCH_API_TIMEOUT` | `300` | Streamlit 请求超时（秒，>= 1） |
+| `DOCLING_ALLOWED_HOSTS` | 空 | DocLing SSRF 白名单（逗号分隔，如 `arxiv.org,export.arxiv.org`） |
+| `PIP_INDEX_URL` | 官方源 | Docker 构建时 PyPI 镜像源（国内可用清华源） |
+| `PYTORCH_CPU_INDEX_URL` / `PYTORCH_CPU_FIND_LINKS` | 官方 CPU 源 | DocLing 镜像构建 PyTorch CPU 轮子镜像 |
+| `PIP_FIND_LINKS` | 空 | DocLing 镜像离线 wheel 缓存目录/HTTP 地址 |
+
+---
+
+## 3. 开发环境搭建（详细步骤）
+
+> 推荐 Python 3.10 ~ 3.12；本项目已在 Python 3.12 本地验证，CI 矩阵覆盖 3.10 与 3.12。
+> 仓库中已保留本地虚拟环境 `.venv/`（不纳入 Git），如果你重新克隆项目，可按下面步骤重建。
+
+### 步骤 1：准备代码与虚拟环境
+
+```bash
+cd mcp-arxiv-research-agent
+
+# 方式 A：直接复用已有 .venv（当前机器已安装全部依赖）
+source .venv/bin/activate
+python --version
+
+# 方式 B：重新创建虚拟环境（首次搭建或换机器）
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+```
+
+### 步骤 2：安装运行时依赖
+
+```bash
+# 核心依赖（arXiv MCP、DocLing MCP、FastAPI Client、Streamlit 均只需这一份）
+pip install -r requirements.txt
+
+# 可选：真实解析 PDF 需要 docling（体积较大，会拉取 ML 模型/CPU 版 PyTorch）
+# 如只需运行检索 + 聊天，或只跑测试，可跳过这一步
+pip install -r requirements-docling.txt
+```
+
+国内网络可在命令后追加镜像源，例如：
+
+```bash
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+### 步骤 3：配置环境变量
+
 ```bash
 cp .env.template .env
 ```
-Edit the `.env` file with your API keys and configurations
 
-## Install
+编辑 `.env`，填入真实配置（本仓库本地 `.env` 已配置好 DeepSeek）：
 
-```bash
-conda create -n mcp-arxiv-research python=3.10
-conda activate mcp-arxiv-research
-
-pip install -r requirements.txt
+```dotenv
+DEEPSEEK_API_KEY=你的DeepSeek密钥
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-chat
 ```
 
-**Running the Servers**
-Each server can be run independently:
+> 安全提示：`.env` 已被 `.gitignore` 忽略，**不要提交到 Git**；`.env.template` 只保留占位符。
+> 如需局域网/容器外访问其他主机上的 MCP 服务，可额外设置 `ARXIV_SERVER_URL` / `DOCLING_SERVER_URL`。
+
+### 步骤 4：启动项目（本地开发方式，4 个终端）
+
+确保已 `source .venv/bin/activate`，分别在 4 个终端启动（或在后台运行）：
 
 ```bash
-# ArXiv Server
+# 终端 1：arXiv MCP 服务（默认 0.0.0.0:8000，SSE 端点 /sse）
+bash run_arxiv_server.sh
+
+# 终端 2：DocLing MCP 服务（默认 0.0.0.0:8001，SSE 端点 /sse）
+bash run_docling_server.sh
+
+# 终端 3：FastAPI 协调服务（默认 0.0.0.0:8080，自动加载 .env）
+bash run_client.sh
+
+# 终端 4：Streamlit 聊天界面（默认 8501）
+bash run_app.sh
+```
+
+也可以直接使用 Python 命令：
+
+```bash
 python arxiv_server.py
-# DocLing Server
 python docling_server.py
-# Client Server
 python client_server.py
-# UI
 streamlit run streamlit_app.py
 ```
 
-**Running with Docker Compose**  
-The easiest way to run the entire application is using Docker Compose:
-```bash
-docker-compose up -d
-```
-This will start all components:
-- ArXiv server on port 8000
-- DocLing server on port 8001
-- Client server on port 8002
-- Streamlit UI on port 8501
+### 步骤 5：验证服务可用
 
-Then visit http://localhost:8501 to access the Streamlit UI.
+```bash
+# 1) FastAPI 健康检查
+curl http://localhost:8080/health
+# 期望：{"status":"ok"}
+
+# 2) 发起一次研究请求（会真实调用 DeepSeek + arXiv + DocLing）
+curl -s -X POST http://localhost:8080/research \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "请检索关于 retrieval augmented generation 的近期论文并总结一篇"}' | python -m json.tool
+
+# 3) 浏览器打开 Streamlit UI
+open http://localhost:8501
+```
+
+在界面中输入问题即可进行多会话聊天；侧边栏支持新建会话、清空当前会话与切换会话。
+
+### 步骤 6：停止本地服务
+
+```bash
+bash kill_all.sh
+```
+
+### 方式二：Docker Compose 一键启动
+
+```bash
+# 确保 .env 已填写 DEEPSEEK_API_KEY 等配置
+docker compose up -d --build
+
+# 查看状态与日志
+docker compose ps
+docker compose logs -f client-server
+
+# 停止并移除容器
+docker compose down
+```
+
+启动后的端口：
+
+| 服务 | 端口 | 端点 |
+| --- | --- | --- |
+| arxiv-server | 8000 | `GET /sse`（MCP SSE） |
+| docling-server | 8001 | `GET /sse`（MCP SSE） |
+| client-server | 8080 | `POST /research`、`GET /health` |
+| streamlit-app | 8501 | Web UI（`/_stcore/health` 为健康检查） |
+
+> Compose 通过 `env_file: .env` 在运行时注入密钥，Dockerfile 不会把 `.env` 烘焙进镜像。
+
+---
+
+## 4. 测试环境搭建与使用（详细步骤）
+
+> 测试环境与开发环境共用 `.venv`，测试全程**离线、确定性、无需 API Key、无需 docling**。
+> 所有外部依赖（LLM、MCP 客户端、MCP 服务、DocLing 转换器、tiktoken 编码器、Streamlit 运行时）均通过统一 Mock 工厂替换。
+
+### 步骤 1：安装测试依赖
+
+```bash
+source .venv/bin/activate
+pip install -r requirements-dev.txt   # 或 make install-dev
+```
+
+`requirements-dev.txt` 在 `requirements.txt` 基础上追加：
+`httpx`、`pytest`、`pytest-asyncio`、`pytest-cov`、`pytest-html`、`pytest-xdist`。
+
+### 步骤 2：一键执行全量测试 + 覆盖率 + 质量门禁（推荐）
+
+```bash
+bash scripts/run_tests.sh    # 或 make test
+```
+
+执行流程：
+1. 运行 `pytest` 全量用例，自动收集行/分支覆盖率并生成 HTML/XML/JSON、JUnit、pytest-html 报告；
+2. 运行 `scripts/check_quality_gate.py` 校验硬性门槛；
+3. 任一步失败返回非零退出码（可直接用于本地钩子/CI 阻断）。
+
+### 步骤 3：分层执行测试（本地快速迭代）
+
+```bash
+# Makefile 快捷命令（等价于 pytest -m <layer> --no-cov -q）
+make test-unit          # 单元测试：tests/unit/
+make test-integration   # 集成测试：tests/integration/
+make test-e2e           # 端到端测试：tests/e2e/
+make test-security      # 安全测试：tests/security/
+make test-performance   # 性能测试：tests/performance/
+
+# 直接使用 pytest 的等价写法
+.venv/bin/python -m pytest -m unit --no-cov -q
+.venv/bin/python -m pytest -m "integration or e2e" --no-cov -q
+.venv/bin/python -m pytest tests/unit/test_client_server.py -q
+.venv/bin/python -m pytest -k deepseek -q
+```
+
+### 步骤 4：单独校验门禁 / 生成正式测试报告
+
+```bash
+# 基于最近一次 reports/ 产物重新校验质量门禁
+make gate               # 或 .venv/bin/python scripts/check_quality_gate.py
+
+# 生成正式 Markdown 测试报告（reports/TEST_REPORT.md）
+make report             # 或 .venv/bin/python scripts/generate_test_report.py
+```
+
+### 步骤 5：查看测试报告与覆盖率
+
+| 产物 | 路径 | 用途 |
+| --- | --- | --- |
+| pytest 可视化 HTML 报告 | `reports/pytest-report.html` | 浏览器打开：逐用例状态、耗时、失败详情 |
+| 覆盖率 HTML 报告 | `reports/htmlcov/index.html` | 浏览器打开：逐文件行/分支高亮与缺失行 |
+| 覆盖率 XML / JSON | `reports/coverage.xml`、`reports/coverage.json` | CI 与门禁脚本消费 |
+| JUnit XML | `reports/junit.xml` | CI 测试结果面板集成 |
+| 结构化执行结果 | `reports/test_results.json` | 含分层/场景/核心路径标记与逐用例结果 |
+| 质量门禁报告 | `reports/quality_gate.json`、`reports/quality_gate.log` | 门禁结论与未通过原因 |
+| 原始测试日志 | `reports/pytest.log` | 最近一次全量测试完整日志 |
+| 正式测试报告 | `reports/TEST_REPORT.md` | 汇总覆盖率、执行结果与质量评估结论（入库留档） |
+
+### 步骤 6：启用本地自动化质量钩子
+
+```bash
+make hooks
+# 等价于：
+# chmod +x .githooks/pre-commit .githooks/pre-push scripts/run_tests.sh
+# git config core.hooksPath .githooks
+```
+
+- `pre-commit`：每次 `git commit` 前自动执行 `scripts/run_tests.sh`，用例失败或覆盖率/门禁不达标直接阻断提交；
+- `pre-push`：每次 `git push` 前再次执行全量测试与门禁，作为合并前最后防线；
+- 远程仓库的 `.github/workflows/ci.yml` 在 `push` / `pull_request` 时以 Python 3.10 与 3.12 矩阵执行同一套脚本并自动阻断合并，同时上传 `reports/` 产物。
+
+### 测试体系分层与质量门禁
+
+| 分层 | 目录 | 覆盖内容 |
+| --- | --- | --- |
+| 单元测试 | `tests/unit/` | 所有核心工具函数与独立逻辑模块的细粒度验证（含边界与异常分支） |
+| 集成测试 | `tests/integration/` | MCP 协议接口、FastAPI 路由、UI→API 契约与跨模块调用链路 |
+| 端到端测试 | `tests/e2e/` | Streamlit AppTest → FastAPI → Agent 全链路闭环 |
+| 安全测试 | `tests/security/` | SSRF、输入滥用、敏感信息泄漏脱敏、部署配置安全基线 |
+| 性能测试 | `tests/performance/` | 接口延迟、吞吐与异步并发防退化 |
+
+硬性质量门禁（配置于 `tests/quality_gate_manifest.json`，由 `scripts/check_quality_gate.py` 强制校验）：
+
+- 行覆盖率 >= **90%**（当前已达 100%）
+- 分支覆盖率 >= **85%**（当前已达 100%）
+- 失败 / 错误 / 跳过用例数均 = **0**
+- 4 条核心业务路径（`arxiv_search`、`docling_extract`、`client_research`、`ui_chat`）均需具备正向（`positive`）、边界（`boundary`）、异常（`error`）三类通过用例
+
+### 编写新测试的规范（摘要）
+
+1. 每个用例必须同时带**分层标记**（`unit`/`integration`/`e2e`/`security`/`performance`）与**场景标记**（`positive`/`boundary`/`error`），缺失会在收集阶段直接被 `tests/conftest.py` 拒绝；
+2. 核心路径用例添加 `@pytest.mark.core_path("<path_name>")`；
+3. Mock 数据统一放在 `tests/fixtures/data/*.json`，通过 `tests/fixtures/factories.py` 的工厂构造，禁止在测试函数中散落硬编码大段数据；
+4. 环境变量修改统一使用 `monkeypatch.setenv/delenv`；涉及 `lru_cache` 的依赖在用例前后调用 `cache_clear()`；
+5. 测试函数需包含中文 docstring 说明场景与预期；
+6. 完成后执行 `make test` 确认用例、覆盖率与门禁全部通过，再执行 `make report` 更新正式报告。
+
+详细设计与规范见 [docs/TEST_DESIGN.md](docs/TEST_DESIGN.md) 与 [docs/TEST_BEST_PRACTICES.md](docs/TEST_BEST_PRACTICES.md)。
+
+---
+
+## 5. API 与工具接口说明
+
+### FastAPI（`client_server.py`，默认 8080）
+
+| 方法 | 路径 | 请求体 | 响应 | 说明 |
+| --- | --- | --- | --- | --- |
+| GET | `/health` | - | `{"status": "ok"}` | 存活探针 |
+| POST | `/research` | `{"prompt": "..."}`（1~8000 字符，非空白） | `{"messages": [{"human": "..."}, {"ai": "..."}]}` | 调用 ReAct Agent 完成研究问答 |
+
+错误码：`422` 请求校验失败；`503` 缺少 `DEEPSEEK_API_KEY` 等配置；`502` Agent/上游执行失败（响应脱敏，不泄漏堆栈与密钥）。
+
+### MCP 工具
+
+| 服务 | 工具 | 参数 | 返回 |
+| --- | --- | --- | --- |
+| arXiv (8000) | `search_arxiv` | `query`（<= 500 字符）、`max_results`（1~50） | 格式化论文列表或 `No articles found for query: ...` |
+| DocLing (8001) | `extract_article_content` | `article_url`（http/https、防 SSRF） | 论文 Markdown 全文 |
+| DocLing (8001) | `get_article_preview` | `article_url`、`chunk_size`（1~200000） | 前 `chunk_size` token 预览 |
+
+---
+
+## 6. 开发指南与排错
+
+### 模块职责速查
+
+- `app_config.py`：`get_env_str/int/float`，统一空白回退、范围校验与 `ConfigurationError`，错误信息不泄漏取值；
+- `arxiv_server.py`：`validate_search_arguments`、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
+- `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`、`first_lines`、两个 MCP 工具；`docling`/`tiktoken` 懒加载并缓存；
+- `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入）与 FastAPI 路由；
+- `streamlit_app.py`：纯函数 `query_research_assistant`、`build_message_history`、`extract_ai_response`、`error_detail` 与界面 `main`。
+
+### 常见问题
+
+| 现象 | 原因与处理 |
+| --- | --- |
+| `/research` 返回 503 且提示 `DEEPSEEK_API_KEY` | `.env` 未配置或为空白；在 `.env` 中设置 `DEEPSEEK_API_KEY` 后重启 `client_server.py` |
+| 日志提示 `ModuleNotFoundError: No module named 'docling'` | 未安装可选依赖；执行 `pip install -r requirements-docling.txt` |
+| 本地运行脚本找不到 `python`/`streamlit` | 未激活虚拟环境；先执行 `source .venv/bin/activate` |
+| Docker 构建依赖下载缓慢 | 在 `.env` 设置 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple` 等镜像变量后重建 |
+| DocLing 抓取被 SSRF 策略拦截 | 仅允许公网地址；如确需访问特定主机，通过 `DOCLING_ALLOWED_HOSTS` 显式放行 |
+| 端口冲突 | 通过 `ARXIV_SERVER_PORT` / `DOCLING_SERVER_PORT` / `CLIENT_PORT` 调整，或执行 `bash kill_all.sh` |
+
+### 安全注意事项
+
+- `.env` 含真实密钥，已在 `.gitignore` 中排除，禁止提交或写入镜像；
+- API 错误响应经过脱敏，不暴露堆栈、内部路径或密钥；
+- DocLing URL 校验默认拒绝 `localhost`、回环/私有/链路本地/保留地址、内嵌凭证以及十进制/十六进制/短格式/IPv4 映射 IPv6 等混淆 IP 字面量；
+- 若密钥曾意外暴露，请立即在 DeepSeek 控制台轮换。
+
+---
+
+## 7. 文档导航
+
+- 测试设计文档：[docs/TEST_DESIGN.md](docs/TEST_DESIGN.md)
+- 测试最佳实践：[docs/TEST_BEST_PRACTICES.md](docs/TEST_BEST_PRACTICES.md)
+- 正式测试报告：[reports/TEST_REPORT.md](reports/TEST_REPORT.md)
+- CI 流水线：[.github/workflows/ci.yml](.github/workflows/ci.yml)
+- 本地 Git 钩子：[.githooks/pre-commit](.githooks/pre-commit)、[.githooks/pre-push](.githooks/pre-push)

@@ -2,17 +2,19 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir python-dotenv==1.0.1 streamlit
+# 允许通过构建参数切换 PyPI 镜像源（默认官方源，国内可在 .env 设置 PIP_INDEX_URL）
+ARG PIP_INDEX_URL=https://pypi.org/simple
+# streamlit==1.56.0 与 FastAPI 0.115 / starlette 0.41 依赖组合兼容；
+# python-dotenv 保留用于读取环境配置。
+RUN pip install --index-url "$PIP_INDEX_URL" --no-cache-dir \
+    python-dotenv==1.0.1 \
+    requests==2.32.5 \
+    streamlit==1.56.0
 
-# Set environment variables if needed
 ENV PYTHONUNBUFFERED=1
 
-# Expose Streamlit port
 EXPOSE 8501
 
-COPY streamlit_app.py .
-COPY .env .
-COPY langgraph.json .
+COPY app_config.py streamlit_app.py ./
 
-# Run Streamlit
 CMD ["streamlit", "run", "streamlit_app.py", "--server.address=0.0.0.0"]

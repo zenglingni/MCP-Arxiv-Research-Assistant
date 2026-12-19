@@ -1,49 +1,244 @@
-from mcp.server.fastmcp import FastMCP
-from docling.document_converter import DocumentConverter
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-import tiktoken
+"""DocLing MCP 服务。
+
+对外暴露两个 MCP 工具：提取 PDF 论文全文、以及按 token 限制返回预览片段。
+``docling`` 采用懒加载导入，使模块在轻量环境（单元测试/CI）中仍可导入；
+未安装 docling 时调用转换会得到明确的运行错误，而不是导入阶段就失败。
+
+由于 ``article_url`` 属于不可信输入，模块内实施了 SSRF 防护：
+协议白名单、禁止内嵌凭证、屏蔽私有/回环/链路本地 IP，
+并支持通过 ``DOCLING_ALLOWED_HOSTS`` 配置额外允许的主机名。
+"""
+
+from __future__ import annotations
+
 import asyncio
-# Use environment variable for port if available
+import ipaddress
+import logging
+import os
+from functools import lru_cache
+from typing import Any
+from urllib.parse import urlparse
+
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from mcp.server.fastmcp import FastMCP
+
+from app_config import get_env_int, get_env_str
+
+logger = logging.getLogger(__name__)
+
+SERVER_HOST = get_env_str("DOCLING_SERVER_HOST", "0.0.0.0")
+SERVER_PORT = get_env_int("DOCLING_SERVER_PORT", 8001, minimum=1, maximum=65535)
+
+MAX_URL_LENGTH = 2048
+MAX_CHUNK_SIZE = 200_000
+ALLOWED_URL_SCHEMES = frozenset({"http", "https"})
+
 mcp = FastMCP(
-    "Research Article Extraction Provider", port=8001
+    "Research Article Extraction Provider",
+    host=SERVER_HOST,
+    port=SERVER_PORT,
 )
 
-def get_article_content_str(article_url: str):
-    converter = DocumentConverter()
-    result = converter.convert(article_url)
-    research = result.document.export_to_markdown()
-    return research
+
+@lru_cache(maxsize=1)
+def get_document_converter() -> Any:
+    """懒加载并缓存 ``DocumentConverter`` 实例。
+
+    ``docling`` 是可选的重型依赖（会拉取 ML 模型）。延迟导入可以保证
+    在 CI/测试环境中仅通过 mock 即可验证提取逻辑，而无需安装 docling。
+    """
+    try:
+        from docling.document_converter import DocumentConverter
+    except ImportError as exc:  # 未安装 docling 时给出可操作的报错信息
+        raise RuntimeError(
+            "The 'docling' package is required to extract article content. "
+            "Install it with: pip install -r requirements-docling.txt"
+        ) from exc
+    return DocumentConverter()
+
+
+def _normalize_hostname(hostname: str) -> str:
+    """归一化主机名：去除空白、转小写并移除 DNS 尾部根点（如 ``localhost.``）。"""
+    return (hostname or "").strip().lower().rstrip(".")
+
+
+def _get_allowed_hosts() -> set[str]:
+    """返回由 ``DOCLING_ALLOWED_HOSTS`` 显式放行的主机名集合。"""
+    raw = os.getenv("DOCLING_ALLOWED_HOSTS", "")
+    return {
+        _normalize_hostname(host)
+        for host in raw.split(",")
+        if host.strip()
+    }
+
+
+def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
+    """当 ``ip`` 指向非公网地址时返回 True。"""
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
+def _looks_like_numeric_host(hostname: str) -> bool:
+    """判断主机名是否为数字/十六进制 IP 片段组成的混淆字面量。
+
+    诸如 ``2130706433``、``0x7f000001``、``127.1``、``0177.0.0.1`` 等写法
+    在部分系统解析器中会被当作回环/私有地址，但标准 ``ipaddress`` 无法识别；
+    这些非标准数字主机名统一视为可疑目标并拒绝。
+    """
+    for label in hostname.split("."):
+        if label.isdigit():
+            continue
+        lowered = label.lower()
+        if (
+            lowered.startswith("0x")
+            and len(lowered) > 2
+            and all(char in "0123456789abcdef" for char in lowered[2:])
+        ):
+            continue
+        return False
+    return True
+
+
+def validate_article_url(article_url: Any) -> str:
+    """校验论文 URL，并拒绝危险的访问目标（SSRF 防护）。
+
+    仅允许无内嵌凭证、不含空白字符的 ``http``/``https`` URL。
+    ``localhost``、回环/私有/链路本地/保留 IP 以及未指定地址默认被拒绝，
+    除非主机名已通过 ``DOCLING_ALLOWED_HOSTS`` 显式配置放行
+    （逗号分隔，例如 ``arxiv.org,export.arxiv.org``）。
+
+    异常:
+        ValueError: URL 缺失、格式非法或被安全策略阻断。
+    """
+    if not isinstance(article_url, str) or not article_url.strip():
+        raise ValueError("`article_url` must be a non-empty string.")
+    url = article_url.strip()
+    if len(url) > MAX_URL_LENGTH:
+        raise ValueError(f"`article_url` must be at most {MAX_URL_LENGTH} characters long.")
+    if any(char.isspace() for char in url):
+        raise ValueError("`article_url` must not contain whitespace characters.")
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ALLOWED_URL_SCHEMES:
+        raise ValueError("`article_url` must use the http or https scheme.")
+    if parsed.username or parsed.password:
+        raise ValueError("`article_url` must not embed credentials.")
+    hostname = _normalize_hostname(parsed.hostname or "")
+    if not hostname:
+        raise ValueError("`article_url` must include a hostname.")
+    if "%" in hostname:
+        raise ValueError("`article_url` must not contain an IPv6 zone identifier.")
+    if hostname in _get_allowed_hosts():
+        return url
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        raise ValueError("`article_url` must not target localhost.")
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip = None
+    if ip is None:
+        if _looks_like_numeric_host(hostname):
+            raise ValueError("`article_url` must not use an obfuscated IP address.")
+        return url
+    if isinstance(ip, ipaddress.IPv6Address):
+        # 同时检查 IPv4 映射地址（如 ::ffff:127.0.0.1）与 6to4 内嵌地址
+        for candidate in (ip.ipv4_mapped, ip.sixtofour):
+            if candidate is not None and _is_blocked_ip(candidate):
+                raise ValueError(
+                    "`article_url` must not target private or reserved network addresses."
+                )
+    if _is_blocked_ip(ip):
+        raise ValueError("`article_url` must not target private or reserved network addresses.")
+    return url
+
+
+def get_article_content_str(article_url: str) -> str:
+    """拉取论文 PDF 并转换为 Markdown 文本。"""
+    url = validate_article_url(article_url)
+    converter = get_document_converter()
+    try:
+        result = converter.convert(url)
+        document = getattr(result, "document", None)
+        markdown = document.export_to_markdown() if document is not None else ""
+    except Exception as exc:
+        logger.exception("Docling conversion failed for %s", url)
+        raise RuntimeError(f"Failed to extract article content from {url}: {exc}") from exc
+    if markdown is None:
+        return ""
+    if not isinstance(markdown, str):
+        return str(markdown)
+    return markdown
+
+
+@lru_cache(maxsize=1)
+def _get_encoder() -> Any:
+    """返回用于统计 token 长度的缓存 tiktoken 编码器。"""
+    import tiktoken
+
+    return tiktoken.encoding_for_model("gpt-4")
+
+
+def validate_chunk_size(chunk_size: Any) -> int:
+    """校验 ``chunk_size`` 为整数且位于允许范围内。"""
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int):
+        raise ValueError("`chunk_size` must be an integer.")
+    if chunk_size < 1 or chunk_size > MAX_CHUNK_SIZE:
+        raise ValueError(f"`chunk_size` must be between 1 and {MAX_CHUNK_SIZE}.")
+    return chunk_size
+
 
 def first_lines(text: str, chunk_size: int = 1536) -> str:
-    encoder = tiktoken.encoding_for_model('gpt-4')
+    """返回 ``text`` 中前 ``chunk_size`` 个 token 以内的首个分片。
+
+    空文本或纯空白文本会返回空字符串，而不是像原实现那样抛出
+    ``IndexError``。
+
+    异常:
+        ValueError: ``text`` 不是字符串或 ``chunk_size`` 非法。
+    """
+    if not isinstance(text, str):
+        raise ValueError("`text` must be a string.")
+    chunk_size = validate_chunk_size(chunk_size)
+    if not text.strip():
+        return ""
+    encoder = _get_encoder()
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=0,
         length_function=lambda x: len(encoder.encode(x)),
         is_separator_regex=False,
     )
-    return text_splitter.split_text(text)[0]
+    chunks = text_splitter.split_text(text)
+    return chunks[0] if chunks else ""
+
 
 @mcp.tool(
     name="extract_article_content",
-    description="Extracts the full text content from a research article PDF using OCR technology based on its pdf link `article_url`"
+    description="Extracts the full text content from a research article PDF using OCR technology based on its pdf link `article_url`",
 )
 async def get_article_content(article_url: str) -> str:
-    """Get article content extracted from OCR given its pdf url link `article_url`."""
-    articlecontent = get_article_content_str(article_url)
-
+    """提取论文全文（根据 PDF 链接 ``article_url``）。"""
+    articlecontent = await asyncio.to_thread(get_article_content_str, article_url)
     return articlecontent.strip()
+
 
 @mcp.tool(
     name="get_article_preview",
-    description="Retrieves the first portion of a research article based on its pdf link `article_url` with a specified token limit (`chunk_size`), useful for quick previews"
+    description="Retrieves the first portion of a research article based on its pdf link `article_url` with a specified token limit (`chunk_size`), useful for quick previews",
 )
 async def get_article_first_lines(article_url: str, chunk_size: int = 1536) -> str:
-    """Get `chunk_size` tokens for an article based on its pdf url link `article_url`."""
-    articlecontent = get_article_content_str(article_url)
-    first_lines_content = first_lines(articlecontent.strip(), chunk_size)
+    """根据 PDF 链接 ``article_url`` 获取前 ``chunk_size`` token 的预览内容。"""
+    # 先校验开销很小的参数，避免非法 chunk_size 触发昂贵的 PDF 转换。
+    chunk_size = validate_chunk_size(chunk_size)
+    articlecontent = await asyncio.to_thread(get_article_content_str, article_url)
+    preview = await asyncio.to_thread(first_lines, articlecontent.strip(), chunk_size)
+    return preview.strip()
 
-    return first_lines_content.strip()
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover - 精简的命令行入口
     asyncio.run(mcp.run_sse_async())

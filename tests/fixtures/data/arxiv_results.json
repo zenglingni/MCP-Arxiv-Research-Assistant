@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Attention Is All You Need",
+    "summary": "First line of the abstract.\nSecond line of the abstract.\nThird line of the abstract.\nFourth line should be truncated.",
+    "published": "2017-06-12T00:00:00",
+    "links": [
+      "http://arxiv.org/abs/1706.03762",
+      "http://arxiv.org/pdf/1706.03762v5"
+    ]
+  },
+  {
+    "title": "BERT: Pre-training of Deep Bidirectional Transformers",
+    "summary": "This entry intentionally has no PDF link and must be filtered out.",
+    "published": "2018-10-11T00:00:00",
+    "links": ["http://arxiv.org/abs/1810.04805"]
+  },
+  {
+    "title": "Language Models are Few-Shot Learners",
+    "summary": "GPT-3 abstract line one.\nGPT-3 abstract line two.",
+    "published": "2020-05-28T00:00:00",
+    "links": [
+      "https://arxiv.org/abs/2005.14165",
+      "https://arxiv.org/pdf/2005.14165"
+    ]
+  }
+]

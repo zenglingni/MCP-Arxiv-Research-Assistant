@@ -1,0 +1,6 @@
+# Optional heavy dependency used by docling_server.py for PDF -> Markdown OCR.
+# Kept in a separate file so CI / unit tests can run without downloading
+# hundreds of megabytes of ML models (the server imports docling lazily and
+# the test suite exercises extraction logic with mocks).
+-r requirements.txt
+docling==2.15.1

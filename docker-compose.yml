@@ -3,31 +3,91 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.arxiv
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     ports:
       - "8000:8000"
-  
+    environment:
+      ARXIV_SERVER_HOST: 0.0.0.0
+      ARXIV_SERVER_PORT: "8000"
+    healthcheck:
+      # 通过 TCP 连接探测 SSE 服务端口是否就绪
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8000), 3); s.close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
   docling-server:
     build:
       context: .
       dockerfile: docker/Dockerfile.docling
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        PYTORCH_CPU_INDEX_URL: ${PYTORCH_CPU_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+        PYTORCH_CPU_FIND_LINKS: ${PYTORCH_CPU_FIND_LINKS:-}
+        PIP_FIND_LINKS: ${PIP_FIND_LINKS:-}
     ports:
       - "8001:8001"
-  
+    environment:
+      DOCLING_SERVER_HOST: 0.0.0.0
+      DOCLING_SERVER_PORT: "8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8001), 3); s.close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
   client-server:
     build:
       context: .
       dockerfile: docker/Dockerfile.client
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     ports:
       - "8080:8080"
+    # LLM 配置（DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL/DEEPSEEK_MODEL）在运行时通过 .env 注入，避免烘焙进镜像。
+    env_file:
+      - .env
+    environment:
+      # 容器内使用 Docker 服务名访问 MCP 服务
+      ARXIV_SERVER_URL: http://arxiv-server:8000/sse
+      DOCLING_SERVER_URL: http://docling-server:8001/sse
+      CLIENT_HOST: 0.0.0.0
+      CLIENT_PORT: "8080"
     depends_on:
-      - arxiv-server
-      - docling-server
+      arxiv-server:
+        condition: service_healthy
+      docling-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
 
   streamlit-app:
-      build:
-        context: .
-        dockerfile: docker/Dockerfile.streamlit
-      ports:
-        - "8501:8501"
-      depends_on:
-        - client-server
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.streamlit
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    ports:
+      - "8501:8501"
+    environment:
+      RESEARCH_API_URL: http://client-server:8080/research
+    depends_on:
+      client-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped

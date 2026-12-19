@@ -1,0 +1,187 @@
+"""Streamlit 端到端流程测试。
+
+使用 Streamlit 官方 ``AppTest`` 真实执行 ``streamlit_app.py`` 脚本，
+并通过替换 ``requests.post`` 将请求路由到真实 FastAPI 应用（仅替换
+模型/MCP/Agent 工厂），覆盖对话、多轮上下文、新建会话与后端失败提示。
+"""
+
+from __future__ import annotations
+
+import requests
+import pytest
+from fastapi.testclient import TestClient
+from streamlit.testing.v1 import AppTest
+
+import client_server
+from tests.fixtures.factories import (
+    FakeAgent,
+    FakeChatModel,
+    FakeMCPClient,
+    make_agent_response,
+)
+
+pytestmark = pytest.mark.e2e
+
+
+class _ResponseAdapter:
+    """把 ``httpx`` 响应适配为 ``requests.Response`` 所需的最小接口。"""
+
+    def __init__(self, response) -> None:
+        self._response = response
+
+    def raise_for_status(self) -> None:
+        if self._response.status_code >= 400:
+            raise requests.exceptions.HTTPError(
+                f"{self._response.status_code} Error"
+            )
+
+    def json(self):
+        try:
+            return self._response.json()
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+
+
+def _wire_full_stack(monkeypatch, project_root, *, agent):
+    """装配 UI → FastAPI → process_prompt → 假 Agent 的完整链路。"""
+    monkeypatch.setattr(client_server, "get_model", lambda: FakeChatModel())
+    monkeypatch.setattr(client_server, "build_mcp_client", lambda: FakeMCPClient())
+    monkeypatch.setattr(
+        client_server, "create_react_agent", lambda model, tools: agent
+    )
+    test_client = TestClient(client_server.app)
+    received: list[dict] = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        received.append({"url": url, "json": json, "timeout": timeout})
+        response = test_client.post("/research", json=json)
+        return _ResponseAdapter(response)
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    app_path = str(project_root / "streamlit_app.py")
+    at = AppTest.from_file(app_path, default_timeout=20)
+    at.run()
+    assert not at.exception
+    return at, received
+
+
+@pytest.mark.positive
+@pytest.mark.core_path("ui_chat")
+def test_chat_turn_end_to_end(monkeypatch, project_root):
+    """正向：输入问题后经后端 Agent 得到回复并写入会话历史。"""
+    agent = FakeAgent(
+        make_agent_response(
+            [
+                {"type": "human", "content": "What is RAG?"},
+                {"type": "ai", "content": "E2E answer about RAG."},
+            ]
+        )
+    )
+    at, received = _wire_full_stack(monkeypatch, project_root, agent=agent)
+
+    at.chat_input[0].set_value("What is RAG?").run()
+
+    assert not at.exception
+    markdown_values = [element.value for element in at.markdown]
+    assert "What is RAG?" in markdown_values
+    assert "E2E answer about RAG." in markdown_values
+    assert len(at.error) == 0
+    assert received == [
+        {
+            "url": "http://localhost:8080/research",
+            "json": {"prompt": "What is RAG?"},
+            "timeout": 300.0,
+        }
+    ]
+    chats = at.session_state["chats"]
+    assert chats[1]["messages"] == [
+        {"role": "user", "content": "What is RAG?"},
+        {"role": "assistant", "content": "E2E answer about RAG."},
+    ]
+    assert agent.calls[0][0]["messages"] == [
+        {"role": "user", "content": "What is RAG?"}
+    ]
+
+
+@pytest.mark.boundary
+@pytest.mark.core_path("ui_chat")
+def test_multi_turn_conversation_sends_history_end_to_end(monkeypatch, project_root):
+    """边界：第二轮对话将历史消息展平为上下文发送给后端。"""
+    agent = FakeAgent(
+        make_agent_response(
+            [
+                {"type": "human", "content": "question"},
+                {"type": "ai", "content": "E2E answer about RAG."},
+            ]
+        )
+    )
+    at, received = _wire_full_stack(monkeypatch, project_root, agent=agent)
+
+    at.chat_input[0].set_value("What is RAG?").run()
+    at.chat_input[0].set_value("Follow up").run()
+
+    assert not at.exception
+    assert len(received) == 2
+    second_prompt = received[1]["json"]["prompt"]
+    assert second_prompt == (
+        "User:\nWhat is RAG?\nAssistant:\nE2E answer about RAG.\nUser:\nFollow up"
+    )
+    messages = at.session_state["chats"][1]["messages"]
+    assert [message["role"] for message in messages] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+
+
+@pytest.mark.boundary
+@pytest.mark.core_path("ui_chat")
+def test_new_chat_button_flow_end_to_end(monkeypatch, project_root):
+    """边界：点击 New Chat 创建并切换到新会话，旧会话历史保持不变。"""
+    agent = FakeAgent(
+        make_agent_response(
+            [
+                {"type": "human", "content": "question"},
+                {"type": "ai", "content": "E2E answer about RAG."},
+            ]
+        )
+    )
+    at, _ = _wire_full_stack(monkeypatch, project_root, agent=agent)
+
+    at.chat_input[0].set_value("First chat question").run()
+    at.button(key="new_chat_btn").click().run()
+
+    assert not at.exception
+    chats = at.session_state["chats"]
+    assert set(chats.keys()) == {1, 2}
+    assert at.session_state["active_chat_id"] == 2
+    assert at.session_state["next_chat_id"] == 3
+    assert chats[2]["title"].startswith("Chat 2 (")
+    assert len(chats[1]["messages"]) == 2
+    assert chats[2]["messages"] == []
+
+
+@pytest.mark.error
+@pytest.mark.core_path("ui_chat")
+def test_backend_failure_shows_error_without_leaking_details(
+    monkeypatch, project_root
+):
+    """异常：Agent 内部失败时界面展示脱敏错误提示，仅保留用户消息。"""
+
+    class BrokenAgent:
+        async def ainvoke(self, payload, debug=False):
+            raise RuntimeError("internal-secret-stack-detail")
+
+    at, _ = _wire_full_stack(monkeypatch, project_root, agent=BrokenAgent())
+
+    at.chat_input[0].set_value("Trigger failure").run()
+
+    assert not at.exception
+    error_messages = [element.value for element in at.error]
+    assert error_messages
+    assert error_messages[0].startswith("Error connecting to API:")
+    assert "internal-secret-stack-detail" not in error_messages[0]
+    assert at.session_state["chats"][1]["messages"] == [
+        {"role": "user", "content": "Trigger failure"}
+    ]

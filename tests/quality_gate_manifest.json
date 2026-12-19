@@ -1,0 +1,29 @@
+{
+  "version": "1.0",
+  "quality_gates": {
+    "line_coverage_min": 90.0,
+    "branch_coverage_min": 85.0,
+    "max_failed_tests": 0,
+    "max_errored_tests": 0,
+    "max_skipped_tests": 0
+  },
+  "core_paths": {
+    "arxiv_search": {
+      "description": "arXiv MCP 工具：参数校验、检索论文并格式化输出",
+      "required_scenarios": ["positive", "boundary", "error"]
+    },
+    "docling_extract": {
+      "description": "DocLing MCP 工具：URL 安全校验、PDF 转换与预览截断",
+      "required_scenarios": ["positive", "boundary", "error"]
+    },
+    "client_research": {
+      "description": "FastAPI /research 链路：请求校验、ReAct Agent 调用与消息序列化",
+      "required_scenarios": ["positive", "boundary", "error"]
+    },
+    "ui_chat": {
+      "description": "Streamlit 聊天流程：会话管理、请求后端与响应渲染",
+      "required_scenarios": ["positive", "boundary", "error"]
+    }
+  },
+  "min_tests_per_core_scenario": 1
+}

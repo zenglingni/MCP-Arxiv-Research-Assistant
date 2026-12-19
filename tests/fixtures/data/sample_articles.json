@@ -1,0 +1,14 @@
+[
+  {
+    "title": "Attention Is All You Need",
+    "summary": "First line of the abstract.\nSecond line of the abstract.\nThird line of the abstract.\nFourth line should be truncated.",
+    "published_date": "2017-06-12",
+    "pdf_link": "http://arxiv.org/pdf/1706.03762v5"
+  },
+  {
+    "title": "Language Models are Few-Shot Learners",
+    "summary": "GPT-3 abstract line one.\nGPT-3 abstract line two.",
+    "published_date": "2020-05-28",
+    "pdf_link": "https://arxiv.org/pdf/2005.14165"
+  }
+]

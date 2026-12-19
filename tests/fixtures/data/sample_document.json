@@ -1,0 +1,3 @@
+{
+  "markdown": "# Attention Is All You Need\n\nAbstract: The dominant sequence transduction models are based on complex recurrent or convolutional neural networks.\n\nWe propose a new simple network architecture, the Transformer, based solely on attention mechanisms."
+}

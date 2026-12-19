@@ -2,7 +2,54 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir mcp==1.4.1 \
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DOCLING_SERVER_HOST=0.0.0.0 \
+    DOCLING_SERVER_PORT=8001
+
+# 允许通过构建参数切换 PyPI / PyTorch 镜像源（默认官方源，国内可在 .env 覆盖）
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PYTORCH_CPU_INDEX_URL=https://download.pytorch.org/whl/cpu
+# 可选：扁平目录镜像（如阿里云）不支持 PEP 503 路径时，用 --find-links 指定
+ARG PYTORCH_CPU_FIND_LINKS=
+# 可选：完整离线 wheel 缓存目录/HTTP 地址（设置后所有依赖仅从该缓存安装）
+ARG PIP_FIND_LINKS=
+# 预装 CPU 版 PyTorch（远小于 PyPI 默认 CUDA 版本，满足 docling 的版本范围）
+RUN set -- --index-url "$PIP_INDEX_URL" --timeout 120 --retries 5; \
+    if [ -n "$PIP_FIND_LINKS" ]; then \
+      if [ "${PIP_FIND_LINKS#http://}" != "$PIP_FIND_LINKS" ]; then \
+        set -- --no-index --find-links "$PIP_FIND_LINKS" \
+          --trusted-host "$(printf '%s' "$PIP_FIND_LINKS" | sed -E 's#^http://([^/:]+).*#\1#')"; \
+      else \
+        set -- --no-index --find-links "$PIP_FIND_LINKS"; \
+      fi; \
+    elif [ -n "$PYTORCH_CPU_FIND_LINKS" ]; then \
+      if [ "${PYTORCH_CPU_FIND_LINKS#http://}" != "$PYTORCH_CPU_FIND_LINKS" ]; then \
+        set -- --index-url "$PIP_INDEX_URL" --timeout 120 --retries 5 \
+          --find-links "$PYTORCH_CPU_FIND_LINKS" \
+          --trusted-host "$(printf '%s' "$PYTORCH_CPU_FIND_LINKS" | sed -E 's#^http://([^/:]+).*#\1#')"; \
+      else \
+        set -- --index-url "$PIP_INDEX_URL" --timeout 120 --retries 5 \
+          --find-links "$PYTORCH_CPU_FIND_LINKS"; \
+      fi; \
+    else \
+      set -- --index-url "$PIP_INDEX_URL" --timeout 120 --retries 5 \
+        --extra-index-url "$PYTORCH_CPU_INDEX_URL"; \
+    fi; \
+    pip install --no-cache-dir "$@" \
+      torch==2.6.0+cpu torchvision==0.21.0
+# 版本与 requirements.txt / requirements-docling.txt 保持一致。
+RUN set -- --index-url "$PIP_INDEX_URL" --timeout 120 --retries 5; \
+    if [ -n "$PIP_FIND_LINKS" ]; then \
+      if [ "${PIP_FIND_LINKS#http://}" != "$PIP_FIND_LINKS" ]; then \
+        set -- --no-index --find-links "$PIP_FIND_LINKS" \
+          --trusted-host "$(printf '%s' "$PIP_FIND_LINKS" | sed -E 's#^http://([^/:]+).*#\1#')"; \
+      else \
+        set -- --no-index --find-links "$PIP_FIND_LINKS"; \
+      fi; \
+    fi; \
+    pip install --no-cache-dir "$@" \
+    mcp==1.4.1 \
     docling==2.15.1 \
     docling-core==2.15.1 \
     docling-ibm-models==3.2.1 \
@@ -19,10 +66,8 @@ RUN pip install --no-cache-dir mcp==1.4.1 \
     langgraph-sdk==0.1.48 \
     tiktoken==0.8.0
 
-
 EXPOSE 8001
 
-COPY docling_server.py .
-COPY .env .
+COPY app_config.py docling_server.py ./
 
 CMD ["python", "docling_server.py"]

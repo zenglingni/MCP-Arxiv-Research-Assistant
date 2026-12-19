@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Git pre-commit 钩子：提交前自动执行全量测试 + 覆盖率 + 质量门禁。
+# 任一项失败将阻止本次提交，并保留 reports/ 下的日志与可视化报告。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ -z "${PYTHON:-}" && -x ".venv/bin/python" ]]; then
+  export PYTHON=".venv/bin/python"
+fi
+
+echo "[pre-commit] 执行全量测试与质量门禁..."
+bash scripts/run_tests.sh

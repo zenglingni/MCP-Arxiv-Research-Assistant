@@ -1,0 +1,90 @@
+name: CI - Tests & Quality Gate
+
+# 在代码推送与 Pull Request 阶段自动触发全量测试与质量门禁：
+# - 任用例失败/错误/跳过，或行覆盖率 < 90%、分支覆盖率 < 85%，
+#   或核心业务路径缺少正/边/异常场景验证时，脚本返回非零退出码阻断流水线；
+# - 失败日志、JUnit、覆盖率 XML/JSON/HTML 与 pytest HTML 报告通过 Artifacts 保留。
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Full Test Suite & Quality Gate (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run full tests and quality gate
+        run: bash scripts/run_tests.sh
+
+      - name: Publish quality gate summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          summary_path = Path(os.environ.get("GITHUB_STEP_SUMMARY", "step_summary.md"))
+          gate_file = Path("reports/quality_gate.json")
+          lines = ["## 质量门禁摘要", ""]
+          if not gate_file.exists():
+              lines.append("未生成 reports/quality_gate.json，测试可能未完成或收集失败。")
+          else:
+              gate = json.loads(gate_file.read_text(encoding="utf-8"))
+              metrics = gate["metrics"]
+              lines.extend([
+                  f"- 结论：**{'通过' if gate['passed'] else '未通过'}**",
+                  f"- 用例：{metrics['passed_tests']} 通过 / {metrics['failed_tests']} 失败 / "
+                  f"{metrics['errored_tests']} 错误 / {metrics['skipped_tests']} 跳过",
+                  f"- 行覆盖率：{metrics['line_coverage']:.2f}%",
+                  f"- 分支覆盖率：{metrics['branch_coverage']:.2f}%",
+              ])
+              if gate["failures"]:
+                  lines.append("")
+                  lines.append("未通过原因：")
+                  lines.extend(f"- {reason}" for reason in gate["failures"])
+          summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("\n".join(lines))
+          PY
+
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-py${{ matrix.python-version }}
+          path: |
+            reports/
+          if-no-files-found: warn
+          retention-days: 14

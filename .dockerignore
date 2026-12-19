@@ -1,0 +1,19 @@
+# 构建上下文排除项：避免把密钥、虚拟环境、测试产物等发送给 Docker 守护进程
+.git
+.gitignore
+.env
+.env.*
+.venv
+venv
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+coverage.xml
+reports/
+tests/
+docs/
+assets/
+*.md
+docker-compose.yml
+Makefile

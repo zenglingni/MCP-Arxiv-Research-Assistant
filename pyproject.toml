@@ -1,0 +1,65 @@
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = [
+  "-ra",
+  "--strict-markers",
+  "--strict-config",
+  "--cov=app_config",
+  "--cov=arxiv_server",
+  "--cov=docling_server",
+  "--cov=client_server",
+  "--cov=streamlit_app",
+  "--cov-branch",
+  "--cov-report=term-missing:skip-covered",
+  "--cov-report=html:reports/htmlcov",
+  "--cov-report=xml:reports/coverage.xml",
+  "--cov-report=json:reports/coverage.json",
+  "--junitxml=reports/junit.xml",
+  "--html=reports/pytest-report.html",
+  "--self-contained-html",
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  # ---- 分层标记 ----
+  "unit: 单元测试，验证单个函数/类的细粒度行为",
+  "integration: 集成测试，验证 MCP 接口与跨模块调用链路",
+  "e2e: 端到端测试，验证完整业务流程闭环",
+  "security: 安全测试，覆盖输入校验/SSRF/信息泄漏等维度",
+  "performance: 性能测试，覆盖响应时间/并发/资源占用",
+  # ---- 场景标记 ----
+  "positive: 正向场景（正常路径）",
+  "boundary: 边界场景（临界值/空值/极限输入）",
+  "error: 异常场景（非法输入/依赖故障/错误处理）",
+  # ---- 业务路径标记 ----
+  "core_path(name): 关联的核心业务路径标识，用于质量门禁场景覆盖校验",
+  # ---- 可选依赖标记 ----
+  "docling: 需要真实安装 docling 的可选测试（默认测试集不依赖）",
+]
+
+[tool.coverage.run]
+branch = true
+relative_files = true
+omit = [
+  "tests/*",
+  "scripts/*",
+  ".venv/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+precision = 2
+# 行覆盖率硬性门槛（分支覆盖率门槛由 scripts/check_quality_gate.py 精确校验）
+fail_under = 90
+exclude_lines = [
+  "pragma: no cover",
+  "if __name__ == .__main__.:",
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+]
+
+[tool.coverage.html]
+directory = "reports/htmlcov"
