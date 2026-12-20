@@ -83,7 +83,7 @@ class CharEncoder:
 
 
 class FakeMCPClient:
-    """模拟 ``MultiServerMCPClient``：暴露异步 ``get_tools()``。"""
+    """模拟轻量 MCP 客户端：暴露异步 ``get_tools()``。"""
 
     def __init__(self, tools: list[Any] | None = None) -> None:
         self.tools = list(tools or [])
@@ -91,6 +91,35 @@ class FakeMCPClient:
 
     async def get_tools(self) -> list[Any]:
         self.get_tools_calls += 1
+        return self.tools
+
+
+class FakeContextMCPClient:
+    """模拟真实 ``MultiServerMCPClient``：需 ``async with`` 才能获取工具。
+
+    只有进入异步上下文管理器后 ``get_tools()`` 才返回工具（同步方法），
+    并在退出上下文后标记会话已关闭，用于验证 ``process_prompt`` 在
+    Agent 执行期间保持 MCP 会话打开。
+    """
+
+    def __init__(self, tools: list[Any] | None = None) -> None:
+        self.tools = list(tools or [])
+        self.get_tools_calls = 0
+        self.entered = 0
+        self.exited = 0
+
+    async def __aenter__(self) -> "FakeContextMCPClient":
+        self.entered += 1
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.exited += 1
+
+    def get_tools(self) -> list[Any]:
+        """同步返回工具列表，模拟 langchain-mcp-adapters 0.0.5 的行为。"""
+        self.get_tools_calls += 1
+        if self.entered == 0 or self.exited > 0:
+            raise RuntimeError("MCP session is not active")
         return self.tools
 
 

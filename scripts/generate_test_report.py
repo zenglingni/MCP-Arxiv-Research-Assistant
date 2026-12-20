@@ -45,7 +45,7 @@ FIXED_DEFECTS = [
         "消息内容非字符串时序列化风险；无输入校验、无异常映射、无健康检查",
         "fix": "懒加载模型并抛出仅含变量名的 ConfigurationError；MCP 地址支持环境变量；"
         "新增 prompt 长度/空白校验、422/503/502 错误映射与脱敏；新增 GET /health；"
-        "process_prompt 支持依赖注入以提升可测试性；模型配置切换为 DeepSeek 环境变量"
+        "process_prompt 支持依赖注入以提升可测试性；修复真实 MultiServerMCPClient 需 async with 建连且 get_tools() 为同步方法的运行时缺陷；模型配置切换为 DeepSeek 环境变量"
         "（DEEPSEEK_API_KEY 必填，DEEPSEEK_BASE_URL/DEEPSEEK_MODEL 默认 api.deepseek.com 与 deepseek-chat）",
     },
     {

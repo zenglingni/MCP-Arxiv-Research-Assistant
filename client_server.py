@@ -17,7 +17,9 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Callable, Dict, Iterable
 
 import uvicorn
@@ -160,6 +162,19 @@ def format_messages(messages: Iterable[Any]) -> list[dict[str, Any]]:
     return formatted
 
 
+async def _load_mcp_tools(mcp_client: Any) -> list[Any]:
+    """从 MCP 客户端加载工具列表，兼容同步与异步 ``get_tools()``。
+
+    ``langchain-mcp-adapters`` 的 ``MultiServerMCPClient.get_tools()`` 是同步
+    方法（返回 ``list[BaseTool]``），而测试替身可能提供异步方法；
+    这里统一兼容两种实现，避免运行期出现 ``object list can't be used in 'await'``。
+    """
+    tools_result = mcp_client.get_tools()
+    if inspect.isawaitable(tools_result):
+        return await tools_result
+    return tools_result
+
+
 async def process_prompt(
     prompt: str,
     *,
@@ -172,8 +187,8 @@ async def process_prompt(
     参数:
         prompt: 自然语言研究问题。
         model: 可选的对话模型覆盖（测试/依赖注入）。
-        mcp_client_factory: 可选工厂，返回提供 ``await get_tools()`` 的
-            异步 MCP 客户端。
+        mcp_client_factory: 可选工厂，返回 MCP 客户端（真实
+            ``MultiServerMCPClient`` 或提供 ``get_tools()`` 的测试替身）。
         agent_factory: 可选工厂，等价于 ``create_react_agent``。
 
     异常:
@@ -192,14 +207,24 @@ async def process_prompt(
     client_factory = mcp_client_factory or build_mcp_client
     make_agent = agent_factory or create_react_agent
 
+    async def _run_agent(active_client: Any) -> Dict[str, Any]:
+        """在已建立的 MCP 客户端会话上加载工具并执行一次 ReAct Agent。"""
+        tools = await _load_mcp_tools(active_client)
+        agent = make_agent(model_instance, tools)
+        response = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": prompt}]},
+            debug=False,
+        )
+        return {"messages": format_messages(response.get("messages", []))}
+
     mcp_client = client_factory()
-    tools = await mcp_client.get_tools()
-    agent = make_agent(model_instance, tools)
-    response = await agent.ainvoke(
-        {"messages": [{"role": "user", "content": prompt}]},
-        debug=False,
-    )
-    return {"messages": format_messages(response.get("messages", []))}
+    # 真实 MultiServerMCPClient 必须先通过 async with 建立 SSE 会话，
+    # 且整个 Agent 调用期间必须保持会话打开，否则工具为空或调用失败。
+    if isinstance(mcp_client, AbstractAsyncContextManager):
+        async with mcp_client as connected_client:
+            return await _run_agent(connected_client)
+
+    return await _run_agent(mcp_client)
 
 
 @app.get("/health")

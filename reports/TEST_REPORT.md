@@ -1,7 +1,7 @@
 # MCP Arxiv Research Assistant 正式测试报告
 
-- 生成时间：2026-12-19 14:28:40 UTC
-- 报告数据来源：pytest 全量执行结果（pytest_exitstatus=0，用例总数 258）
+- 生成时间：2026-12-20 01:27:25 UTC
+- 报告数据来源：pytest 全量执行结果（pytest_exitstatus=0，用例总数 260）
 - 门禁清单版本：1.0
 
 ## 1. 质量门禁结论
@@ -11,9 +11,9 @@
 | 检查项 | 实际值 | 门槛 | 状态 |
 | --- | --- | --- | --- |
 | pytest 退出码 | 0 | 0 | 通过 |
-| 用例通过情况 | 258 通过 / 0 失败 / 0 错误 / 0 跳过 | 失败/错误/跳过均 <= 0 | 通过 |
-| 行覆盖率 | 100.00% (434/434) | >= 90.00% | 通过 |
-| 分支覆盖率 | 100.00% (148/148) | >= 85.00% | 通过 |
+| 用例通过情况 | 260 通过 / 0 失败 / 0 错误 / 0 跳过 | 失败/错误/跳过均 <= 0 | 通过 |
+| 行覆盖率 | 100.00% (446/446) | >= 90.00% | 通过 |
+| 分支覆盖率 | 100.00% (152/152) | >= 85.00% | 通过 |
 
 ## 2. 核心业务路径场景覆盖
 
@@ -21,13 +21,13 @@
 | --- | --- | --- | --- | --- |
 | `arxiv_search` | arXiv MCP 工具：参数校验、检索论文并格式化输出 | 9 | 5 | 19 |
 | `docling_extract` | DocLing MCP 工具：URL 安全校验、PDF 转换与预览截断 | 10 | 5 | 50 |
-| `client_research` | FastAPI /research 链路：请求校验、ReAct Agent 调用与消息序列化 | 8 | 5 | 22 |
+| `client_research` | FastAPI /research 链路：请求校验、ReAct Agent 调用与消息序列化 | 9 | 5 | 22 |
 | `ui_chat` | Streamlit 聊天流程：会话管理、请求后端与响应渲染 | 11 | 7 | 5 |
 
 ## 3. 用例执行结果
 
-- 用例总数：258
-- 通过：258
+- 用例总数：260
+- 通过：260
 - 失败：0
 - 错误：0
 - 跳过：0
@@ -36,7 +36,7 @@
 
 | 测试层 | 总数 | 通过 | 失败 | 错误 |
 | --- | --- | --- | --- | --- |
-| unit | 207 | 207 | 0 | 0 |
+| unit | 209 | 209 | 0 | 0 |
 | integration | 22 | 22 | 0 | 0 |
 | e2e | 4 | 4 | 0 | 0 |
 | security | 18 | 18 | 0 | 0 |
@@ -46,8 +46,8 @@
 
 | 场景 | 总数 | 通过 | 失败 | 错误 |
 | --- | --- | --- | --- | --- |
-| positive | 68 | 68 | 0 | 0 |
-| boundary | 55 | 55 | 0 | 0 |
+| positive | 69 | 69 | 0 | 0 |
+| boundary | 56 | 56 | 0 | 0 |
 | error | 135 | 135 | 0 | 0 |
 
 ## 4. 模块覆盖率明细
@@ -56,10 +56,10 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `app_config.py` | 38 | 38 | 100.00% | 16 | 16 | 100.00% | - |
 | `arxiv_server.py` | 61 | 61 | 100.00% | 10 | 10 | 100.00% | - |
-| `client_server.py` | 103 | 103 | 100.00% | 28 | 28 | 100.00% | - |
+| `client_server.py` | 115 | 115 | 100.00% | 32 | 32 | 100.00% | - |
 | `docling_server.py` | 123 | 123 | 100.00% | 48 | 48 | 100.00% | - |
 | `streamlit_app.py` | 109 | 109 | 100.00% | 46 | 46 | 100.00% | - |
-| **合计** | **434** | **434** | **100.00%** | **148** | **148** | **100.00%** | - |
+| **合计** | **446** | **446** | **100.00%** | **152** | **152** | **100.00%** | - |
 
 ## 5. 前置检查发现并修复的缺陷
 
@@ -67,7 +67,7 @@
 | --- | --- | --- |
 | arxiv_server.py | 监听地址/端口硬编码，参数无校验，同步阻塞事件循环，异常直接抛出且空结果返回空串 | 改为环境变量配置；校验 query 长度与 max_results 范围；使用 asyncio.to_thread；包装网络异常并记录日志；空结果返回可读提示；Article 防御式解析缺失字段 |
 | docling_server.py | 空文本触发 IndexError；chunk_size 未校验；tiktoken/docling 重复或顶层加载；URL 无安全校验存在 SSRF 风险 | 空文本返回空串；校验 chunk_size 1..200000；懒加载并缓存依赖；实现协议白名单/禁止凭证/拦截回环私网与混淆 IP 字面量（含尾点 localhost、十进制/十六进制/短格式 IP、IPv4 映射 IPv6）的 SSRF 防护与主机白名单 |
-| client_server.py | 模块导入即读取环境变量导致强依赖；MCP 地址硬编码 localhost 在容器内不可用；消息内容非字符串时序列化风险；无输入校验、无异常映射、无健康检查 | 懒加载模型并抛出仅含变量名的 ConfigurationError；MCP 地址支持环境变量；新增 prompt 长度/空白校验、422/503/502 错误映射与脱敏；新增 GET /health；process_prompt 支持依赖注入以提升可测试性；模型配置切换为 DeepSeek 环境变量（DEEPSEEK_API_KEY 必填，DEEPSEEK_BASE_URL/DEEPSEEK_MODEL 默认 api.deepseek.com 与 deepseek-chat） |
+| client_server.py | 模块导入即读取环境变量导致强依赖；MCP 地址硬编码 localhost 在容器内不可用；消息内容非字符串时序列化风险；无输入校验、无异常映射、无健康检查 | 懒加载模型并抛出仅含变量名的 ConfigurationError；MCP 地址支持环境变量；新增 prompt 长度/空白校验、422/503/502 错误映射与脱敏；新增 GET /health；process_prompt 支持依赖注入以提升可测试性；修复真实 MultiServerMCPClient 需 async with 建连且 get_tools() 为同步方法的运行时缺陷；模型配置切换为 DeepSeek 环境变量（DEEPSEEK_API_KEY 必填，DEEPSEEK_BASE_URL/DEEPSEEK_MODEL 默认 api.deepseek.com 与 deepseek-chat） |
 | streamlit_app.py | requests 无超时；未检查 HTTP 状态与非法 JSON；响应非对象时崩溃；active_chat_id 损坏导致 radio index 越界；API 地址硬编码 | 增加可配置超时与状态码/JSON/类型校验；拆分为可单测纯函数；会话状态损坏时降级恢复；新增 error_detail 兼容 422 列表错误；API 地址环境变量化 |
 | 配置与部署 | requirements 中 dotenv 包名错误；Dockerfile.client 重复声明依赖；Dockerfile 将 .env 烘焙进镜像；langgraph.json 指向不存在的模块；docker-compose 缺少健康检查与服务依赖；README 端口错误（8002） | 修正为 python-dotenv 并固定版本、拆分 requirements-docling.txt；统一 Dockerfile 依赖并移除 COPY .env，改由 compose env_file 运行时注入；新增 healthcheck 与 depends_on 健康条件；删除悬空 langgraph.json；启动脚本增加严格模式与安全清理；修正文档端口为 8080 |
 

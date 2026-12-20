@@ -20,6 +20,7 @@ from app_config import ConfigurationError
 from tests.fixtures.factories import (
     FakeAgent,
     FakeChatModel,
+    FakeContextMCPClient,
     FakeMCPClient,
     make_agent_response,
 )
@@ -287,6 +288,47 @@ async def test_process_prompt_runs_agent_with_injected_factories(agent_responses
             },
         ]
     }
+
+
+@pytest.mark.positive
+@pytest.mark.core_path("client_research")
+async def test_process_prompt_uses_async_context_mcp_client(agent_responses):
+    """正向：真实风格 MCP 客户端在 async with 会话内加载工具并执行 Agent。"""
+    fake_client = FakeContextMCPClient(
+        tools=["search_arxiv", "extract_article_content"]
+    )
+    agent = FakeAgent(
+        make_agent_response(agent_responses["research_success"]["messages"])
+    )
+    captured: dict = {}
+
+    def fake_agent_factory(model, tools):
+        captured["tools"] = tools
+        return agent
+
+    result = await client_server.process_prompt(
+        "Find papers about RAG",
+        model=object(),
+        mcp_client_factory=lambda: fake_client,
+        agent_factory=fake_agent_factory,
+    )
+
+    assert captured["tools"] == ["search_arxiv", "extract_article_content"]
+    assert fake_client.entered == 1
+    assert fake_client.exited == 1
+    assert fake_client.get_tools_calls == 1
+    assert result["messages"][-1]["ai"].startswith("Here is a summary")
+
+
+@pytest.mark.boundary
+async def test_load_mcp_tools_accepts_sync_and_async_clients():
+    """边界：_load_mcp_tools 同时兼容同步返回与协程返回的 get_tools()。"""
+    sync_client = FakeContextMCPClient(tools=["sync-tool"])
+    async with sync_client:
+        assert await client_server._load_mcp_tools(sync_client) == ["sync-tool"]
+
+    async_client = FakeMCPClient(tools=["async-tool"])
+    assert await client_server._load_mcp_tools(async_client) == ["async-tool"]
 
 
 @pytest.mark.positive

@@ -112,7 +112,7 @@ FastAPI Client (client_server.py, 8080)
 │   │   ├── factories.py                  # 统一 Mock 数据与测试替身工厂
 │   │   ├── fake_streamlit.py             # 轻量 Streamlit 运行时替身
 │   │   └── data/*.json                   # 样例数据（arXiv 结果、文章、文档、Agent 响应）
-│   ├── unit/                             # 207 个单元测试
+│   ├── unit/                             # 209 个单元测试
 │   ├── integration/                      # 22 个集成测试
 │   ├── e2e/                              # 4 个端到端测试（AppTest 全链路）
 │   ├── security/                         # 18 个安全测试
