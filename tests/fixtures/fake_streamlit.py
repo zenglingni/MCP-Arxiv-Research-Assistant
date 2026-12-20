@@ -3,7 +3,8 @@
 用于在不启动 Streamlit 服务/浏览器的情况下对 ``streamlit_app.main``
 进行细粒度单元测试。模拟了 main() 使用的全部 API：
 session_state、sidebar、button、radio、write、set_page_config、title、
-chat_message、chat_input、spinner、markdown、error、caption、rerun。
+chat_message、chat_input、spinner、markdown、error、caption、rerun，
+以及回答操作模块使用的 html、container、popover、expander、code、warning 等。
 """
 
 from __future__ import annotations
@@ -26,6 +27,22 @@ class FakeSessionState:
     def __contains__(self, key: str) -> bool:
         """支持 ``"chats" in st.session_state`` 风格的成员判断。"""
         return key in self._data
+
+    def __getitem__(self, key: str) -> Any:
+        """支持字典下标读取会话状态。"""
+        return self._data[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        """支持字典下标写入会话状态。"""
+        self._data[key] = value
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """模拟 ``dict.get`` 风格读取，供状态辅助函数使用。"""
+        return self._data.get(key, default)
+
+    def pop(self, key: str, default: Any = None) -> Any:
+        """模拟 ``dict.pop`` 风格删除会话状态键。"""
+        return self._data.pop(key, default)
 
     def __getattr__(self, key: str) -> Any:
         """按属性名读取状态；缺失时按真实 Streamlit 行为抛 AttributeError。"""
@@ -58,6 +75,9 @@ class FakeStreamlit:
         self.chat_input_value: str | None = None
         self.chat_input_calls: list[str] = []
         self.markdown_values: list[str] = []
+        # 通过 unsafe_allow_html 注入的主题样式单独归档，避免污染 markdown_values 断言
+        self.style_blocks: list[str] = []
+        self.style_calls: list[dict[str, Any]] = []
         self.error_values: list[str] = []
         self.writes: list[str] = []
         self.captions: list[str] = []
@@ -65,6 +85,19 @@ class FakeStreamlit:
         self.page_configs: list[dict[str, Any]] = []
         self.chat_message_roles: list[str] = []
         self.spinner_labels: list[str] = []
+        # 回答操作模块与收藏夹相关的调用记录
+        self.query_params: dict[str, Any] = {}
+        self.html_calls: list[dict[str, Any]] = []
+        self.html_values: list[str] = []
+        self.container_calls: list[dict[str, Any]] = []
+        self.popover_calls: list[dict[str, Any]] = []
+        self.expander_calls: list[dict[str, Any]] = []
+        self.code_calls: list[dict[str, Any]] = []
+        self.warning_values: list[str] = []
+        self.info_values: list[str] = []
+        self.success_values: list[str] = []
+        self.toast_values: list[str] = []
+        self.divider_calls: int = 0
 
     # ---- 上下文管理器 ----
     @property
@@ -89,6 +122,24 @@ class FakeStreamlit:
         self.spinner_labels.append(label)
         yield self
 
+    @contextmanager
+    def container(self, *args: Any, **kwargs: Any):
+        """记录容器参数（如 horizontal=True）并原样产出上下文对象。"""
+        self.container_calls.append({"args": args, **kwargs})
+        yield self
+
+    @contextmanager
+    def popover(self, label: str, **kwargs: Any):
+        """记录 popover 入口标签与参数并原样产出上下文对象。"""
+        self.popover_calls.append({"label": label, **kwargs})
+        yield self
+
+    @contextmanager
+    def expander(self, label: str, expanded: bool = False, **kwargs: Any):
+        """记录 expander 标签与展开状态并原样产出上下文对象。"""
+        self.expander_calls.append({"label": label, "expanded": expanded, **kwargs})
+        yield self
+
     # ---- 页面元素 ----
     def set_page_config(self, **kwargs: Any) -> None:
         """记录页面配置参数。"""
@@ -106,17 +157,63 @@ class FakeStreamlit:
         """记录底部说明文案。"""
         self.captions.append(text)
 
-    def markdown(self, text: str) -> None:
-        """记录 Markdown 渲染内容（用户输入与助手回复）。"""
+    def markdown(self, text: str, **kwargs: Any) -> None:
+        """记录 Markdown 渲染内容；unsafe_allow_html 样式注入单独归档。"""
+        if kwargs.get("unsafe_allow_html"):
+            self.style_calls.append({"body": text, **kwargs})
+            self.style_blocks.append(text)
+            return
         self.markdown_values.append(text)
 
     def error(self, text: str) -> None:
         """记录错误提示文案，供测试断言错误展示。"""
         self.error_values.append(text)
 
-    def button(self, label: str, key: str | None = None) -> bool:
-        """记录按钮调用并按测试预设返回是否被点击。"""
-        self.button_calls.append({"label": label, "key": key})
+    def warning(self, text: str) -> None:
+        """记录警告提示文案（如分享失败/收藏缺失）。"""
+        self.warning_values.append(text)
+
+    def info(self, text: str) -> None:
+        """记录普通信息提示文案。"""
+        self.info_values.append(text)
+
+    def success(self, text: str) -> None:
+        """记录成功提示文案。"""
+        self.success_values.append(text)
+
+    def toast(self, text: str, **kwargs: Any) -> None:
+        """记录 toast 提示文案。"""
+        self.toast_values.append(text)
+
+    def html(
+        self,
+        body: Any,
+        *,
+        width: str = "stretch",
+        unsafe_allow_javascript: bool = False,
+    ) -> None:
+        """记录 st.html 内容及其是否允许执行 JavaScript。"""
+        rendered = str(body)
+        self.html_calls.append(
+            {
+                "body": rendered,
+                "width": width,
+                "unsafe_allow_javascript": unsafe_allow_javascript,
+            }
+        )
+        self.html_values.append(rendered)
+
+    def code(self, body: Any, language: str | None = None, **kwargs: Any) -> None:
+        """记录 st.code 渲染的分享文案/链接。"""
+        self.code_calls.append({"body": str(body), "language": language, **kwargs})
+
+    def divider(self) -> None:
+        """记录分割线调用次数。"""
+        self.divider_calls += 1
+
+    def button(self, label: str, key: str | None = None, **kwargs: Any) -> bool:
+        """记录按钮调用（含类型/图标/帮助等参数）并按测试预设返回是否被点击。"""
+        self.button_calls.append({"label": label, "key": key, **kwargs})
         return bool(self.button_responses.get(key or label, False))
 
     def radio(

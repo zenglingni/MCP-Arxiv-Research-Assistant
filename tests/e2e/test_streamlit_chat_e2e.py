@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
 import client_server
+import message_actions
 from tests.fixtures.factories import (
     FakeAgent,
     FakeChatModel,
@@ -101,6 +102,7 @@ def test_chat_turn_end_to_end(monkeypatch, project_root):
         }
     ]
     chats = at.session_state["chats"]
+    assert chats[1]["title"] == "新对话"
     assert chats[1]["messages"] == [
         {"role": "user", "content": "What is RAG?"},
         {"role": "assistant", "content": "E2E answer about RAG."},
@@ -170,10 +172,52 @@ def test_long_history_follow_up_no_longer_returns_422(monkeypatch, project_root)
     assert messages[-2]["content"] == "没有链接吗"
 
 
+@pytest.mark.positive
+@pytest.mark.core_path("ui_chat")
+def test_assistant_actions_like_favorite_flow_end_to_end(monkeypatch, project_root):
+    """正向：真实 Streamlit 运行时下助手回答操作栏可点赞、收藏并在侧边栏查看。"""
+    agent = FakeAgent(
+        make_agent_response(
+            [
+                {"type": "human", "content": "question"},
+                {"type": "ai", "content": "E2E answer about RAG."},
+            ]
+        )
+    )
+    at, _ = _wire_full_stack(monkeypatch, project_root, agent=agent)
+
+    at.chat_input[0].set_value("What is RAG?").run()
+    assert not at.exception
+
+    key = message_actions.build_message_key(1, 1, "E2E answer about RAG.")
+    assert at.button(key=f"like_{key}").label == "点赞"
+    assert at.button(key=f"favorite_{key}").label == "收藏"
+
+    at.button(key=f"like_{key}").click().run()
+    assert not at.exception
+    assert at.button(key=f"like_{key}").label == "已赞"
+    assert at.session_state["message_likes"] == {key: True}
+
+    at.button(key=f"favorite_{key}").click().run()
+    assert not at.exception
+    assert at.button(key=f"favorite_{key}").label == "已收藏"
+    favorites = at.session_state["favorite_messages"]
+    assert favorites[0]["message_key"] == key
+    assert favorites[0]["content"] == "E2E answer about RAG."
+    markdown_values = [element.value for element in at.markdown]
+    assert "E2E answer about RAG." in markdown_values
+    assert "### 收藏夹（1）" in markdown_values
+
+    at.button(key=f"remove_favorite_{key}").click().run()
+    assert not at.exception
+    assert at.session_state["favorite_messages"] == []
+    assert at.button(key=f"favorite_{key}").label == "收藏"
+
+
 @pytest.mark.boundary
 @pytest.mark.core_path("ui_chat")
 def test_new_chat_button_flow_end_to_end(monkeypatch, project_root):
-    """边界：点击 New Chat 创建并切换到新会话，旧会话历史保持不变。"""
+    """边界：点击「新建对话」创建并切换到新会话，旧会话历史保持不变。"""
     agent = FakeAgent(
         make_agent_response(
             [
@@ -192,7 +236,7 @@ def test_new_chat_button_flow_end_to_end(monkeypatch, project_root):
     assert set(chats.keys()) == {1, 2}
     assert at.session_state["active_chat_id"] == 2
     assert at.session_state["next_chat_id"] == 3
-    assert chats[2]["title"].startswith("Chat 2 (")
+    assert chats[2]["title"].startswith("对话 2（")
     assert len(chats[1]["messages"]) == 2
     assert chats[2]["messages"] == []
 
@@ -218,7 +262,7 @@ def test_backend_failure_shows_error_without_leaking_details(
     assert not at.exception
     error_messages = [element.value for element in at.error]
     assert error_messages
-    assert error_messages[0].startswith("Error connecting to API:")
+    assert error_messages[0].startswith("连接研究服务失败：")
     assert "internal-secret-stack-detail" not in error_messages[0]
     assert at.session_state["chats"][1]["messages"] == [
         {"role": "user", "content": "Trigger failure"}

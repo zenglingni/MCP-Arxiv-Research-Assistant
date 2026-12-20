@@ -1,0 +1,59 @@
+# Streamlit 主题与客户端配置：与 streamlit_app.py 中的 THEME_CSS 配色保持一致，
+# 整体采用青绿主色 + 天蓝辅助色 + 珊瑚橙 / 明黄点缀的青春活力配色。
+[theme]
+# 基于浅色主题扩展，保证所有原生组件在浅色背景下有统一基线
+base = "light"
+# 主色：青绿，用于按钮、链接交互、选中态等核心强调
+primaryColor = "#0d9488"
+# 页面主背景：极浅的天蓝白，配合 CSS 渐变光斑形成清爽底色
+backgroundColor = "#f5fbff"
+# 次级背景：浅薄荷绿，用于侧边栏、输入区、卡片等分区底色
+secondaryBackgroundColor = "#e6f7f5"
+# 正文文字色：深蓝灰，与浅色背景保持充足对比度
+textColor = "#173042"
+# 链接文字色：天蓝深色，与青绿主色区分但属于同一冷色系
+linkColor = "#0369a1"
+# 行内代码与代码块背景 / 文字色：浅青绿底配深青绿字
+codeBackgroundColor = "#f0fdfa"
+codeTextColor = "#134e4a"
+# 通用边框色：浅青绿描边，统一输入框、卡片与分割线风格
+borderColor = "#cdeee8"
+# 基础圆角与按钮圆角：较大圆角呈现年轻、轻快的视觉语言
+baseRadius = "0.9rem"
+buttonRadius = "0.75rem"
+# 为输入框、选择器等控件显示边框，提升表单区域的清晰度
+showWidgetBorder = true
+# 语义提示色：错误（珊瑚红）、成功（清新绿）、警告（明黄）、信息（天蓝）、提醒（紫）
+redBackgroundColor = "#fff1f0"
+redColor = "#dc2626"
+greenBackgroundColor = "#e9fbf0"
+greenColor = "#16a34a"
+yellowBackgroundColor = "#fff8e6"
+yellowColor = "#b45309"
+blueBackgroundColor = "#eaf6ff"
+blueColor = "#0369a1"
+violetBackgroundColor = "#f3e8ff"
+violetColor = "#7c3aed"
+
+# 侧边栏使用浅薄荷到浅天蓝的柔和配色
+[theme.sidebar]
+# 侧边栏主色与主区域保持一致，避免跨区域风格割裂
+primaryColor = "#0d9488"
+# 侧边栏背景：浅薄荷绿
+backgroundColor = "#ecfdf9"
+# 侧边栏次级背景：比背景稍深的薄荷绿，用于按钮悬停/选中块
+secondaryBackgroundColor = "#d9f7f1"
+# 侧边栏文字色与主区域一致
+textColor = "#173042"
+# 侧边栏边框色：略深的薄荷绿，勾勒侧边栏边界
+borderColor = "#beeae0"
+
+# 精简顶部工具栏，减少与主题无关的默认界面元素
+[client]
+# 仅展示外部显式配置的选项，隐藏默认菜单中的无关入口
+toolbarMode = "minimal"
+
+# 关闭使用统计收集，避免额外外部请求
+[browser]
+# 不在启动时向 Streamlit 官方上报匿名使用统计
+gatherUsageStats = false

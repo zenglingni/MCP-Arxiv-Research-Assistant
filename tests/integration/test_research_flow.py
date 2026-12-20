@@ -132,9 +132,9 @@ def test_streamlit_surfaces_backend_error_status(wired_client, monkeypatch):
     payload = streamlit_app.query_research_assistant("trigger failure")
     assert payload is None
     assert wired_client.errors and wired_client.errors[0].startswith(
-        "Error connecting to API:"
+        "连接研究服务失败："
     )
-    assert "Failed to process the research request." in wired_client.errors[0]
+    assert "研究请求处理失败，请稍后重试。" in wired_client.errors[0]
     assert "internal failure detail" not in wired_client.errors[0]
     assert wired_client.agent.calls == []
 
@@ -148,8 +148,8 @@ def test_streamlit_surfaces_fastapi_validation_detail(wired_client):
     )
     assert payload is None
     assert len(wired_client.errors) == 1
-    assert wired_client.errors[0].startswith("Error connecting to API:")
-    assert "at most" in wired_client.errors[0]
+    assert wired_client.errors[0].startswith("连接研究服务失败：")
+    assert "最多" in wired_client.errors[0]
     assert str(client_server.MAX_PROMPT_LENGTH) in wired_client.errors[0]
     assert "422 Client Error" not in wired_client.errors[0]
     assert wired_client.agent.calls == []

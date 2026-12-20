@@ -17,7 +17,7 @@
 | 论文内容预览 | MCP 工具 `get_article_preview(article_url, chunk_size)`：按 token 上限返回开头片段 |
 | 研究问答 API | FastAPI `POST /research`：请求校验、ReAct Agent 调用、消息序列化、错误脱敏（422/503/502） |
 | 健康检查 | FastAPI `GET /health`：供 Docker Compose / 编排系统探活 |
-| 聊天界面 | Streamlit 多会话聊天 UI：会话切换/清空、多轮历史拼接、错误友好提示 |
+| 聊天界面 | Streamlit 多会话聊天 UI：全中文界面、青春活力主题配色、会话切换/清空、多轮历史拼接、错误友好提示、助手回答操作栏（复制/点赞/分享到微信/收藏）、侧边栏收藏夹与分享链接只读查看 |
 
 ### 架构与数据流
 
@@ -48,6 +48,8 @@ FastAPI Client (client_server.py, 端口 8080)
 ├── docling_server.py            # DocLing MCP 服务（SSRF 防护、懒加载 docling/tiktoken）
 ├── client_server.py             # FastAPI 协调服务 + ReAct Agent（DeepSeek 模型）
 ├── streamlit_app.py             # Streamlit 聊天界面
+├── message_actions.py           # 助手回答操作模块（复制/点赞/微信分享/收藏）
+├── .streamlit/config.toml       # Streamlit 青春活力主题与客户端配置
 ├── .env.template                # 环境变量模板（可提交，不含密钥）
 ├── .env                         # 本地真实配置（已被 .gitignore 忽略，切勿提交）
 ├── requirements.txt             # 运行时依赖（版本固定）
@@ -103,6 +105,7 @@ FastAPI Client (client_server.py, 端口 8080)
 | `DOCLING_SERVER_URL` | `http://localhost:8001/sse` | Client 访问 DocLing MCP 的地址（Compose 注入服务名） |
 | `RESEARCH_API_URL` | `http://localhost:8080/research` | Streamlit 访问 FastAPI 的地址 |
 | `RESEARCH_API_TIMEOUT` | `300` | Streamlit 请求超时（秒，>= 1） |
+| `STREAMLIT_SHARE_BASE_URL` | `http://localhost:8501` | 生成微信分享链接时使用的浏览器可访问基础地址；远程部署时改为实际访问地址 |
 | `DOCLING_ALLOWED_HOSTS` | 空 | DocLing SSRF 白名单（逗号分隔，如 `arxiv.org,export.arxiv.org`） |
 | `DOCLING_ENABLE_OCR` | `false` | DocLing OCR 开关；默认关闭以跳过 EasyOCR 权重的 GitHub 下载，解析扫描版 PDF 时可设为 `true` |
 | `HF_ENDPOINT` | 官方 `https://huggingface.co` | DocLing 首次解析 PDF 时下载模型的 HuggingFace 地址；国内网络可设为 `https://hf-mirror.com` |
@@ -227,7 +230,13 @@ curl -m 130 -s -X POST http://localhost:8080/research \
 open http://localhost:8501
 ```
 
-在界面中输入问题即可进行多会话聊天；侧边栏支持新建会话、清空当前会话与切换会话。
+在界面中输入问题即可进行多会话聊天，界面功能如下：
+
+- **多会话管理**：侧边栏「新建对话」创建并切换到新会话，会话标题形如 `对话 2（10:30）`；「清空当前对话」仅清空当前会话消息；在「我的对话」列表中切换历史会话，空会话会展示引导提示。
+- **助手回答操作栏**：每条助手回答下方提供四个操作入口——「复制」（优先浏览器剪贴板 API，失败时自动降级并给出中文状态提示）、「点赞/已赞」、「分享到微信」（弹层内提供可复制的微信分享文案与 `?share=` 分享链接；回答过长无法生成链接时提示改用分享文案）、「收藏/已收藏」。
+- **收藏夹**：侧边栏「收藏夹（N）」列出已收藏回答，支持展开查看完整内容与来源会话，并可点击「取消收藏」。
+- **分享链接只读页**：好友打开 `?share=<token>` 时，页面顶部以只读展开容器展示分享的回答，不写入当前聊天历史；令牌无效或损坏时展示中文提示。
+- **统一主题**：页面全部用户可见文案统一为简体中文，采用青绿 / 天蓝 / 珊瑚橙 / 明黄的青春活力配色，按钮、输入框、聊天卡片、提示框、标签页及悬停/焦点状态风格一致。
 
 ### 步骤 6：停止本地服务
 
@@ -395,6 +404,8 @@ make hooks
 
 多轮会话说明：Streamlit 会把当前会话历史展平为单个 prompt 发送；为避免长回答后历史超限触发 422，前端通过 `MAX_HISTORY_CHARS = 30000`（低于后端 32000 上限）自动保留最近的连续历史并丢弃更早消息。
 
+界面语言与主题说明：前端用户可见文案统一为简体中文（`arXiv`、`MCP`、`URL` 等专有名词保留原文），常见后端错误 `detail` 通过 `streamlit_app._localize_error_detail` 映射为可读中文提示；主题由 `.streamlit/config.toml`（Streamlit 原生主题：青绿主色 `#0d9488`、浅天蓝背景 `#f5fbff`、浅薄荷侧边栏、圆角与语义提示色、精简工具栏）与 `streamlit_app.py` 中的 `THEME_CSS`（全局 CSS 变量 `--app-*` 及按钮、输入框、聊天卡片、提示框、标签页、展开器、代码块、滚动条与悬停/焦点/窄屏响应式样式）共同控制，`message_actions.py` 的复制按钮复用同一组 CSS 变量，保证全站视觉风格统一；文字与背景保持足够对比度，并兼容 `prefers-reduced-motion` 减弱动效设置。
+
 ### MCP 工具
 
 | 服务 | 工具 | 参数 | 返回 |
@@ -413,16 +424,17 @@ make hooks
 - `arxiv_server.py`：`validate_search_arguments`、`build_arxiv_client`（注入 `ARXIV_REQUEST_TIMEOUT` 与 `ARXIV_NUM_RETRIES`）、`Article.from_arxiv_result`（提取真实 `Abs Url` 与 `PDF Url`）、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
 - `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`（首次转换下载并缓存模型，默认通过 `DOCLING_ENABLE_OCR` 关闭 OCR）、`first_lines`、两个 MCP 工具；启动时加载 `.env`，`docling`/`tiktoken` 懒加载并缓存；
 - `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入与 `RESEARCH_TIMEOUT` 整体超时）、`AGENT_SYSTEM_PROMPT`（通过 `state_modifier` 强制仅引用工具返回的真实链接、禁止编造 arXiv 编号）、`MAX_PROMPT_LENGTH=32000` 请求校验与 FastAPI 路由；
-- `streamlit_app.py`：纯函数 `query_research_assistant`（HTTP 错误优先展示后端 `detail`）、`build_message_history`（支持 `max_chars` 自动裁剪旧历史，预算 `MAX_HISTORY_CHARS=30000`）、`extract_ai_response`、`error_detail` 与界面 `main`。
+- `streamlit_app.py`：纯函数 `query_research_assistant`（HTTP 错误优先展示后端 `detail` 并映射为中文）、`_localize_error_detail`（常见英文错误中文化）、`build_message_history`（支持 `max_chars` 自动裁剪旧历史，预算 `MAX_HISTORY_CHARS=30000`）、`extract_ai_response`、`error_detail`、主题样式 `THEME_CSS`/`inject_theme_styles` 与界面 `main`。
+- `message_actions.py`：助手回答操作栏模块，提供复制（浏览器剪贴板 API + `execCommand` 回退，样式与全局主题变量一致）、点赞/取消点赞、分享到微信（中文分享文案与 `?share=` 可分享链接）、收藏/取消收藏及侧边栏收藏夹查看。
 
 ### 常见问题
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| 多轮追问或长会话报 `422 Unprocessable Entity` / `String should have at most 32000 characters` | 旧版本后端 prompt 上限为 8000 且多轮历史未裁剪；当前后端已放宽到 32000、前端按 30000 字符自动保留最近历史并展示可读校验信息。若仍出现，请重启 `client_server.py` 与 `streamlit_app.py`，并缩短单条输入或点击 New Chat 开启新会话 |
+| 多轮追问或长会话报 `422 Unprocessable Entity` / `String should have at most 32000 characters` | 旧版本后端 prompt 上限为 8000 且多轮历史未裁剪；当前后端已放宽到 32000、前端按 30000 字符自动保留最近历史并展示可读中文校验信息。若仍出现，请重启 `client_server.py` 与 `streamlit_app.py`，并缩短单条输入或点击「新建对话」开启新会话 |
 | 点击论文链接提示 `Article identifier '2507.xxxxx' not recognized` 等 arXiv 404 | 模型可能编造占位 arXiv 链接；`search_arxiv` 输出已补充真实 `Abs Url`/`PDF Url`，`client_server.py` 通过 `AGENT_SYSTEM_PROMPT` 强制追问链接时重新调用 `search_arxiv` 且仅引用工具返回的真实链接。请重启 `arxiv_server.py`、`client_server.py` 与 `streamlit_app.py` 后重新提问，不要沿用旧会话中的占位链接 |
 | `/research` 返回 503 且提示 `DEEPSEEK_API_KEY` | `.env` 未配置或为空白；在 `.env` 中设置 `DEEPSEEK_API_KEY` 后重启 `client_server.py` |
-| Streamlit 报 `Error connecting to API: ... Read timed out. (read timeout=300.0)` | 后端在 300 秒内未返回；先确认四个服务已重启并加载最新超时配置，再用 `curl -m 8 -o /dev/null -w '%{http_code}\n' 'https://export.arxiv.org/api/query?search_query=all:electron&max_results=1'` 检查 arXiv 是否可达；若卡在 DocLing 首次模型下载见下一行。重启后即使上游异常，`/research` 也会在 `RESEARCH_TIMEOUT`（默认 120 秒）内返回脱敏 502 |
+| Streamlit 报「连接研究服务失败：... Read timed out. (read timeout=300.0)」 | 后端在 300 秒内未返回；先确认四个服务已重启并加载最新超时配置，再用 `curl -m 8 -o /dev/null -w '%{http_code}\n' 'https://export.arxiv.org/api/query?search_query=all:electron&max_results=1'` 检查 arXiv 是否可达；若卡在 DocLing 首次模型下载见下一行。重启后即使上游异常，`/research` 也会在 `RESEARCH_TIMEOUT`（默认 120 秒）内返回脱敏 502 |
 | 修改代码或 `.env` 后行为没有变化 | 本地四个服务都是常驻进程，且超时/镜像等配置在模块导入时读取；先执行 `bash kill_all.sh`，再重新启动 `run_*.sh` 对应服务 |
 | 日志提示 `ModuleNotFoundError: No module named 'docling'` | 未安装可选依赖；执行 `pip install -r requirements-docling.txt` |
 | 本地运行脚本找不到 `python`/`streamlit` | 启动脚本会自动优先使用 `.venv`；若 `.venv` 不存在或依赖缺失，执行 `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt` |

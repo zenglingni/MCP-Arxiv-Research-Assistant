@@ -34,7 +34,7 @@ async def process_prompt(
 
 ### 1.3 将界面逻辑拆为纯函数
 
-`streamlit_app.py` 中 `build_message_history`、`extract_ai_response`、`error_detail` 均为无副作用纯函数，可脱离 Streamlit 运行时直接单测；`main()` 仅保留渲染与状态编排。这样既提高覆盖率，又让失败定位精确到函数。
+`streamlit_app.py` 中 `build_message_history`、`extract_ai_response`、`error_detail`、`_localize_error_detail` 均为无副作用纯函数，可脱离 Streamlit 运行时直接单测；`message_actions.py` 同样将 `build_message_key`、`build_copy_button_html`、`build_share_text`、`encode_share_content`、`decode_share_content`、`toggle_like`/`toggle_favorite` 等逻辑与界面渲染分离；`main()` 仅保留渲染与状态编排。这样既提高覆盖率，又让失败定位精确到函数。
 
 ### 1.4 懒加载重型/可选依赖
 
@@ -64,7 +64,7 @@ MCP 工具使用 `await asyncio.to_thread(...)` 包装同步阻塞调用（arxiv
 | --- | --- | --- |
 | `tests/fixtures/data/*.json` | 声明式样例数据（arXiv 结果、Article、Markdown、Agent 响应） | 通过 `load_fixture_data()` 或 fixture 读取 |
 | `tests/fixtures/factories.py` | 数据 -> 对象工厂、测试替身类 | `build_arxiv_results()`、`make_agent_response()`、`FakeMCPClient`、`FakeAgent`、`FakeChatModel`、`CharEncoder` |
-| `tests/fixtures/fake_streamlit.py` | Streamlit 运行时替身 | `FakeStreamlit(state)`，记录渲染调用并可注入按钮/单选框/输入值 |
+| `tests/fixtures/fake_streamlit.py` | Streamlit 运行时替身 | `FakeStreamlit(state)`，记录渲染调用（含 `html`/`container`/`popover`/`expander`/`code` 与样式注入 `style_blocks`），并可注入按钮/单选框/输入值 |
 | `tests/conftest.py` | 公共 fixture 与全局钩子 | 直接以参数名注入测试函数 |
 
 ### 2.2 规则
@@ -144,6 +144,7 @@ assert not at.exception
 - **不依赖执行顺序**：不共享可变全局状态；FakeStreamlit/FakeMCPClient/FakeAgent 每条用例独立创建。
 - **保持离线与确定性**：不发起真实网络请求；不依赖真实时间戳的精确值（标题仅断言前缀）；性能阈值留足余量。
 - **安全断言**：对错误响应同时断言状态码、固定 detail 文案以及“敏感字段不出现”（如 `sk-...`、堆栈路径、内部异常文本）。
+- **文案与主题断言**：界面文案测试断言中文常量且无旧英文残留；主题测试同时断言 `.streamlit/config.toml` 与 `THEME_CSS` 的关键色值、悬停/焦点/响应式规则，避免样式与配色局部硬编码。
 
 ## 5. 可视化测试报告配置
 
@@ -152,7 +153,7 @@ assert not at.exception
 ```toml
 addopts = [
   "--cov=app_config", "--cov=arxiv_server", "--cov=docling_server",
-  "--cov=client_server", "--cov=streamlit_app",
+  "--cov=client_server", "--cov=message_actions", "--cov=streamlit_app",
   "--cov-branch",
   "--cov-report=term-missing:skip-covered",
   "--cov-report=html:reports/htmlcov",

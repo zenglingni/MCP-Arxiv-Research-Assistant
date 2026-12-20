@@ -114,7 +114,7 @@ def test_query_research_assistant_handles_connection_error(monkeypatch):
     monkeypatch.setattr(streamlit_app.requests, "post", fake_post)
     assert streamlit_app.query_research_assistant("hi") is None
     assert len(errors) == 1
-    assert errors[0].startswith("Error connecting to API:")
+    assert errors[0].startswith("连接研究服务失败：")
     assert "connection refused" in errors[0]
 
 
@@ -129,13 +129,13 @@ def test_query_research_assistant_handles_http_error_status(monkeypatch):
         lambda *a, **k: _FakeResponse({"detail": "x"}, status_error=http_error),
     )
     assert streamlit_app.query_research_assistant("hi") is None
-    assert errors == ["Error connecting to API: 500 Server Error"]
+    assert errors == ["连接研究服务失败：500 Server Error"]
 
 
 @pytest.mark.error
 @pytest.mark.core_path("ui_chat")
 def test_query_research_assistant_surfaces_http_error_string_detail(monkeypatch):
-    """异常：HTTP 错误优先展示后端返回的字符串 detail。"""
+    """异常：HTTP 错误优先展示翻译为中文的后端字符串 detail。"""
     errors = _install_fake_st(monkeypatch)
     error_response = _FakeResponse(
         {"detail": "`prompt` must be at most 32000 characters long."}
@@ -151,7 +151,7 @@ def test_query_research_assistant_surfaces_http_error_string_detail(monkeypatch)
     )
     assert streamlit_app.query_research_assistant("hi") is None
     assert errors == [
-        "Error connecting to API: `prompt` must be at most 32000 characters long."
+        "连接研究服务失败：问题内容过长，请精简后再试（最多 32000 个字符）。"
     ]
 
 
@@ -179,7 +179,7 @@ def test_query_research_assistant_surfaces_http_error_validation_detail(monkeypa
     )
     assert streamlit_app.query_research_assistant("hi") is None
     assert errors == [
-        "Error connecting to API: String should have at most 32000 characters"
+        "连接研究服务失败：问题内容过长，请精简后再试（最多 32000 个字符）。"
     ]
 
 
@@ -197,7 +197,7 @@ def test_query_research_assistant_http_error_falls_back_on_unreadable_body(
         lambda *a, **k: _FakeResponse(status_error=invalid_json_error),
     )
     assert streamlit_app.query_research_assistant("hi") is None
-    assert errors == ["Error connecting to API: 502 Bad Gateway"]
+    assert errors == ["连接研究服务失败：502 Bad Gateway"]
 
     errors.clear()
     no_detail_error = requests.exceptions.HTTPError("503 Service Unavailable")
@@ -208,7 +208,7 @@ def test_query_research_assistant_http_error_falls_back_on_unreadable_body(
         lambda *a, **k: _FakeResponse(status_error=no_detail_error),
     )
     assert streamlit_app.query_research_assistant("hi") is None
-    assert errors == ["Error connecting to API: 503 Service Unavailable"]
+    assert errors == ["连接研究服务失败：503 Service Unavailable"]
 
 
 @pytest.mark.error
@@ -221,7 +221,7 @@ def test_query_research_assistant_handles_invalid_json(monkeypatch):
         lambda *a, **k: _FakeResponse(json_error=ValueError("Expecting value")),
     )
     assert streamlit_app.query_research_assistant("hi") is None
-    assert errors and errors[0].startswith("Invalid response from API:")
+    assert errors and errors[0].startswith("研究服务返回了无法解析的响应：")
 
 
 @pytest.mark.error
@@ -232,7 +232,7 @@ def test_query_research_assistant_rejects_non_object_payload(monkeypatch):
         streamlit_app.requests, "post", lambda *a, **k: _FakeResponse(["not", "dict"])
     )
     assert streamlit_app.query_research_assistant("hi") is None
-    assert errors == ["Invalid response from API: expected a JSON object."]
+    assert errors == ["研究服务返回了无效的响应格式，请稍后重试。"]
 
 
 # ---------------------------------------------------------------------------
@@ -345,26 +345,26 @@ def test_extract_ai_response_returns_empty_for_invalid_payloads():
 @pytest.mark.positive
 @pytest.mark.core_path("ui_chat")
 def test_error_detail_reads_string_detail(agent_responses):
-    """正向：字符串 detail 直接作为可读错误提示。"""
+    """正向：字符串 detail 被转换为可读的中文错误提示。"""
     assert (
         streamlit_app.error_detail(agent_responses["research_error_detail"])
-        == "Failed to process the research request."
+        == "研究请求处理失败，请稍后重试。"
     )
 
 
 @pytest.mark.positive
 def test_error_detail_joins_validation_messages(agent_responses):
-    """正向：FastAPI 422 的 detail 列表被拼接为一条可读提示。"""
+    """正向：FastAPI 422 的 detail 列表被拼接并转换为中文提示。"""
     assert (
         streamlit_app.error_detail(agent_responses["validation_error_detail"])
-        == "String should have at least 1 character"
+        == "问题内容过短，请至少输入 1 个字符。"
     )
 
 
 @pytest.mark.boundary
 def test_error_detail_falls_back_for_unknown_shapes():
     """边界：未知/空/非字符串非列表 detail 使用兜底提示。"""
-    fallback = "The research assistant returned an unexpected response."
+    fallback = "研究助手返回了未预期的响应，请稍后重试。"
     assert streamlit_app.error_detail(["not", "a", "dict"]) == fallback
     assert streamlit_app.error_detail({}) == fallback
     assert streamlit_app.error_detail({"detail": ""}) == fallback
@@ -373,6 +373,103 @@ def test_error_detail_falls_back_for_unknown_shapes():
     assert streamlit_app.error_detail(
         {"detail": ["raw", {"msg": ""}, {"msg": "second"}]}
     ) == "second"
+
+
+# ---------------------------------------------------------------------------
+# 错误信息中文化与青春活力主题配置
+# ---------------------------------------------------------------------------
+@pytest.mark.boundary
+@pytest.mark.core_path("ui_chat")
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        ("Failed to process the research request.", "研究请求处理失败，请稍后重试。"),
+        ("  `prompt` must not be blank.  ", "问题内容不能为空。"),
+        ("`prompt` must be a non-empty string.", "问题内容不能为空。"),
+        ("Field required", "缺少必填字段。"),
+        ("String should have at least 1 characters", "问题内容过短，请至少输入 1 个字符。"),
+        (
+            "Environment variable 'DEEPSEEK_API_KEY' is required and cannot be empty.",
+            "服务配置不完整，请检查环境变量 DEEPSEEK_API_KEY。",
+        ),
+        (
+            "Environment variable 'RESEARCH_TIMEOUT' is not set and has no default value.",
+            "服务配置不完整，请检查环境变量 RESEARCH_TIMEOUT。",
+        ),
+        ("自定义的未知错误", "自定义的未知错误"),
+    ],
+)
+def test_localize_error_detail_maps_known_messages(detail, expected):
+    """边界：已知英文错误映射为中文，未知内容去除首尾空白后原样透传。"""
+    assert streamlit_app._localize_error_detail(detail) == expected
+
+
+@pytest.mark.positive
+@pytest.mark.core_path("ui_chat")
+def test_theme_css_defines_youthful_palette_and_interaction_states():
+    """正向：主题样式包含青绿/天蓝/珊瑚橙/明黄主色，并统一悬停、焦点与响应式状态。"""
+    css = streamlit_app.THEME_CSS
+    for color in ("#0d9488", "#0ea5e9", "#ff7a59", "#facc15"):
+        assert color in css
+    for token in (
+        "--app-primary",
+        "--app-sky",
+        "--app-coral",
+        "--app-sun",
+        ".stButton > button:hover",
+        ".stButton > button:focus-visible",
+        '[data-testid="stChatInput"] > div:focus-within',
+        '.stTabs [aria-selected="true"]',
+        "@media (max-width: 768px)",
+        "prefers-reduced-motion",
+    ):
+        assert token in css
+    # 旧版 Streamlit 默认红色不再作为主题色出现
+    assert "#ff4b4b" not in css
+
+
+@pytest.mark.positive
+def test_streamlit_theme_config_matches_css_palette(project_root):
+    """正向：.streamlit/config.toml 的主题配色与 THEME_CSS 保持一致。"""
+    config_text = (project_root / ".streamlit" / "config.toml").read_text(
+        encoding="utf-8"
+    )
+    for expected in (
+        "[theme]",
+        'primaryColor = "#0d9488"',
+        'backgroundColor = "#f5fbff"',
+        'secondaryBackgroundColor = "#e6f7f5"',
+        'textColor = "#173042"',
+        'buttonRadius = "0.75rem"',
+        "[theme.sidebar]",
+    ):
+        assert expected in config_text
+    # [client] 区块内允许存在中文配置注释，只需保证 toolbarMode 位于该区块下
+    assert "[client]" in config_text
+    assert config_text.index("[client]") < config_text.index('toolbarMode = "minimal"')
+    assert "#ff4b4b" not in config_text
+
+
+@pytest.mark.boundary
+@pytest.mark.core_path("ui_chat")
+def test_visible_ui_copy_constants_are_simplified_chinese():
+    """边界：界面文案常量均为简体中文，仅保留 arXiv/MCP 等专有名词。"""
+    for text in (
+        streamlit_app.PAGE_TITLE,
+        streamlit_app.PAGE_DESCRIPTION,
+        streamlit_app.FOOTER_CAPTION,
+        streamlit_app.CHAT_INPUT_PLACEHOLDER,
+        streamlit_app.SPINNER_TEXT,
+        streamlit_app.EMPTY_CHAT_HINT,
+        streamlit_app.NEW_CHAT_TITLE,
+        streamlit_app.CONNECT_ERROR_PREFIX,
+        streamlit_app.INVALID_JSON_PREFIX,
+        streamlit_app.INVALID_PAYLOAD_TEXT,
+        streamlit_app.DEFAULT_ERROR_DETAIL,
+    ):
+        assert any("\u4e00" <= char <= "\u9fff" for char in text)
+    assert "Research Assistant" not in streamlit_app.PAGE_TITLE
+    assert "Error connecting" not in streamlit_app.CONNECT_ERROR_PREFIX
 
 
 # ---------------------------------------------------------------------------

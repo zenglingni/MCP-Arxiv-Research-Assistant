@@ -96,6 +96,8 @@ services:
       - "8501:8501"
     environment:
       RESEARCH_API_URL: http://client-server:8080/research
+      # 微信分享链接基础地址：默认宿主本地地址，远程部署时可通过 .env 覆盖
+      STREAMLIT_SHARE_BASE_URL: ${STREAMLIT_SHARE_BASE_URL:-http://localhost:8501}
     depends_on:
       client-server:
         condition: service_healthy

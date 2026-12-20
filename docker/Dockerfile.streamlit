@@ -15,6 +15,8 @@ ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8501
 
-COPY app_config.py streamlit_app.py ./
+# 复制前端主程序、回答操作模块与 Streamlit 主题配置
+COPY app_config.py message_actions.py streamlit_app.py ./
+COPY .streamlit ./.streamlit
 
 CMD ["streamlit", "run", "streamlit_app.py", "--server.address=0.0.0.0"]

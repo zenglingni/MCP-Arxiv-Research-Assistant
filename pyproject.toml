@@ -10,6 +10,7 @@ addopts = [
   "--cov=arxiv_server",
   "--cov=docling_server",
   "--cov=client_server",
+  "--cov=message_actions",
   "--cov=streamlit_app",
   "--cov-branch",
   "--cov-report=term-missing:skip-covered",

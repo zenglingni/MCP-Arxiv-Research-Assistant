@@ -169,6 +169,21 @@ def test_dockerfiles_do_not_bake_env_file(project_root: Path):
 
 
 @pytest.mark.positive
+def test_streamlit_image_includes_frontend_modules_and_theme(project_root: Path):
+    """正向（部署基线）：Streamlit 镜像包含回答操作模块与全站主题配置。"""
+    dockerfile = (project_root / "docker" / "Dockerfile.streamlit").read_text(
+        encoding="utf-8"
+    )
+    assert "message_actions.py" in dockerfile
+    assert "COPY .streamlit ./.streamlit" in dockerfile
+    theme_config = (project_root / ".streamlit" / "config.toml").read_text(
+        encoding="utf-8"
+    )
+    assert "[theme]" in theme_config
+    assert 'primaryColor = "#0d9488"' in theme_config
+
+
+@pytest.mark.positive
 def test_compose_injects_secrets_at_runtime(project_root: Path):
     """正向（安全基线）：docker-compose 通过 env_file 在运行时注入 .env。"""
     compose = (project_root / "docker-compose.yml").read_text(encoding="utf-8")

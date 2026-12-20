@@ -8,8 +8,9 @@
 - `arxiv_server.py`：arXiv MCP 服务（`search_arxiv` 工具）
 - `docling_server.py`：DocLing MCP 服务（`extract_article_content`、`get_article_preview` 工具）
 - `client_server.py`：FastAPI 协调服务（`/research`、`/health`）与 ReAct Agent 调用
-- `streamlit_app.py`：多会话聊天界面与后端请求封装
-- 配套配置与部署文件：`requirements*.txt`、`Dockerfile.*`、`docker-compose.yml`、启动脚本、`.env.template`
+- `streamlit_app.py`：全中文多会话聊天界面、青春活力主题样式与后端请求封装
+- `message_actions.py`：助手回答操作栏（复制/点赞/微信分享/收藏）与分享链接只读展示
+- 配套配置与部署文件：`requirements*.txt`、`Dockerfile.*`、`docker-compose.yml`、`.streamlit/config.toml`、启动脚本、`.env.template`
 
 不在默认测试范围（通过标记隔离）：真实调用外部 arXiv/LLM 服务、真实下载 PDF 与 OCR、真实启动 Docker 容器的长时间集成联调。
 
@@ -35,7 +36,8 @@ FastAPI Client (client_server.py, 8080)
 | `arxiv_server.py` | 检索 arXiv 论文并格式化输出（含真实 `Abs Url`/`PDF Url`） | 查询词长度、结果数上限、网络超时/重试（`ARXIV_REQUEST_TIMEOUT`/`ARXIV_NUM_RETRIES`）、网络异常、空结果、缺失链接降级 |
 | `docling_server.py` | PDF 转换 Markdown、token 预览截断 | SSRF 防护、chunk_size 范围、docling 可选依赖、OCR 开关（`DOCLING_ENABLE_OCR`）、空文本、`.env` 加载与 `HF_ENDPOINT` 首次模型下载 |
 | `client_server.py` | 协调 Agent 与 MCP、对外暴露 API | prompt 校验、缺失配置、整体执行超时（`RESEARCH_TIMEOUT`）、异常映射与脱敏、消息序列化、`AGENT_SYSTEM_PROMPT` 防链接编造约束 |
-| `streamlit_app.py` | 多会话聊天 UI | 会话状态恢复、前端读超时（`RESEARCH_API_TIMEOUT`）与错误响应、空 AI 回复、多轮历史 |
+| `streamlit_app.py` | 全中文多会话聊天 UI 与青春活力主题 | 会话状态恢复、前端读超时（`RESEARCH_API_TIMEOUT`）与错误响应及中文化映射、空 AI 回复、多轮历史、主题 CSS 注入 |
+| `message_actions.py` | 回答操作栏：复制按钮片段、点赞/收藏状态、微信分享文案与 `?share=` 链接编解码、收藏夹与分享只读展示 | 状态损坏容错、令牌非法/超长、链接超长降级、HTML/JS 转义、空内容拒绝、剪贴板回退、布局文案中文化 |
 
 ## 3. 测试目标与质量指标
 
@@ -43,7 +45,7 @@ FastAPI Client (client_server.py, 8080)
 
 | 指标 | 硬性门槛 | 说明 |
 | --- | --- | --- |
-| 行覆盖率（line） | >= 90% | 5 个核心 Python 模块合计 |
+| 行覆盖率（line） | >= 90% | 6 个核心 Python 模块合计 |
 | 分支覆盖率（branch） | >= 85% | 条件分支覆盖，`--cov-branch` 统计 |
 | 失败用例 | 0 | 任一失败即阻断 |
 | 错误用例 | 0 | setup/teardown 错误同样阻断 |
@@ -57,7 +59,7 @@ FastAPI Client (client_server.py, 8080)
 | `arxiv_search` | arXiv MCP 工具：参数校验、检索论文并格式化输出 |
 | `docling_extract` | DocLing MCP 工具：URL 安全校验、PDF 转换与预览截断 |
 | `client_research` | FastAPI `/research` 链路：请求校验、ReAct Agent 调用与消息序列化 |
-| `ui_chat` | Streamlit 聊天流程：会话管理、请求后端与响应渲染 |
+| `ui_chat` | Streamlit 聊天流程：会话管理、请求后端、响应渲染与助手回答操作栏（复制/点赞/微信分享/收藏） |
 
 ## 4. 测试策略
 
@@ -100,6 +102,7 @@ FastAPI Client (client_server.py, 8080)
 ```
 .
 ├── pyproject.toml                        # pytest / coverage / 报告配置
+├── .streamlit/config.toml                # Streamlit 主题与客户端配置（配色一致性测试对象）
 ├── Makefile                              # 常用工程命令入口
 ├── scripts/
 │   ├── run_tests.sh                      # 一键：全量测试 + 覆盖率 + 门禁 + 日志落盘
@@ -110,12 +113,12 @@ FastAPI Client (client_server.py, 8080)
 │   ├── quality_gate_manifest.json        # 门禁阈值与核心业务路径定义
 │   ├── fixtures/
 │   │   ├── factories.py                  # 统一 Mock 数据与测试替身工厂
-│   │   ├── fake_streamlit.py             # 轻量 Streamlit 运行时替身
+│   │   ├── fake_streamlit.py             # 轻量 Streamlit 运行时替身（记录渲染调用与样式注入）
 │   │   └── data/*.json                   # 样例数据（arXiv 结果、文章、文档、Agent 响应）
-│   ├── unit/                             # 237 个单元测试
+│   ├── unit/                             # 302 个单元测试（含 message_actions 操作栏模块）
 │   ├── integration/                      # 23 个集成测试
-│   ├── e2e/                              # 5 个端到端测试（AppTest 全链路）
-│   ├── security/                         # 18 个安全测试
+│   ├── e2e/                              # 6 个端到端测试（AppTest 全链路，含操作栏互动）
+│   ├── security/                         # 19 个安全测试（含 Streamlit 镜像与主题基线）
 │   └── performance/                      # 7 个性能测试
 ├── .githooks/pre-commit, pre-push        # 提交/推送前全量测试钩子
 └── .github/workflows/ci.yml              # push / PR 自动全量测试与门禁阻断
@@ -128,7 +131,7 @@ FastAPI Client (client_server.py, 8080)
 | `arxiv_search` | `tests/unit/test_arxiv_server.py::test_get_articles_formats_multiple_articles`；`test_build_arxiv_client_injects_timeout_and_retries`；`tests/integration/test_mcp_protocol.py::test_arxiv_mcp_call_tool_returns_formatted_articles` | `test_get_articles_returns_friendly_message_when_empty`；`test_arxiv_client_env_overrides_are_loaded`；`test_validate_search_arguments_accepts_boundaries` | `test_get_articles_wraps_upstream_failures`；`test_arxiv_client_rejects_invalid_env`；`test_validate_search_arguments_rejects_invalid` |
 | `docling_extract` | `tests/unit/test_docling_server.py::test_get_article_content_str_converts_to_markdown`；`test_docling_mcp_extract_returns_markdown` | `test_first_lines_empty_text_returns_empty`；`test_first_lines_exact_chunk_size_boundary` | `test_validate_article_url_blocks_ssrf_targets`；`test_get_article_preview_tool_validates_chunk_size_before_conversion` |
 | `client_research` | `tests/unit/test_client_server.py::test_research_endpoint_returns_agent_messages`；`tests/integration/test_client_api.py::test_research_end_to_end_within_app` | `test_research_endpoint_accepts_max_length_prompt`；`test_research_serializes_multimodal_message_content` | `test_research_endpoint_maps_configuration_error_to_503`；`test_process_prompt_times_out_when_agent_hangs`；`test_research_endpoint_hides_internal_error_details` |
-| `ui_chat` | `tests/unit/test_streamlit_main.py::test_main_first_turn_sends_raw_prompt_and_renders_answer`；`tests/e2e/test_streamlit_chat_e2e.py::test_chat_turn_end_to_end` | `test_main_follow_up_turn_sends_flattened_history`；`test_main_follow_up_trims_old_history_to_budget`；`test_long_history_follow_up_no_longer_returns_422`；`test_main_recovers_from_corrupted_active_chat_id` | `test_main_shows_detail_when_assistant_fails`；`test_query_research_assistant_surfaces_http_error_string_detail`；`test_backend_failure_shows_error_without_leaking_details` |
+| `ui_chat` | `tests/unit/test_streamlit_main.py::test_main_first_turn_sends_raw_prompt_and_renders_answer`；`tests/unit/test_message_actions.py::test_render_message_actions_renders_compact_four_actions`；`tests/e2e/test_streamlit_chat_e2e.py::test_assistant_actions_like_favorite_flow_end_to_end` | `test_main_follow_up_turn_sends_flattened_history`；`test_main_follow_up_trims_old_history_to_budget`；`test_long_history_follow_up_no_longer_returns_422`；`test_main_recovers_from_corrupted_active_chat_id`；`test_build_copy_button_html_escapes_dangerous_content_and_placeholders`；`test_localize_error_detail_maps_known_messages`；`test_theme_css_defines_youthful_palette_and_interaction_states` | `test_main_shows_detail_when_assistant_fails`；`test_query_research_assistant_surfaces_http_error_string_detail`；`test_backend_failure_shows_error_without_leaking_details`；`test_share_popover_handles_invalid_base_url_and_empty_content`；`test_render_favorites_sidebar_remove_failures` |
 
 ## 7. 测试环境与依赖隔离
 
@@ -136,7 +139,7 @@ FastAPI Client (client_server.py, 8080)
 - 依赖对齐：`requirements.txt` 固定与 Dockerfile 一致的运行时版本；`requirements-dev.txt` 在运行时依赖上追加 `httpx`、`pytest`、`pytest-asyncio`、`pytest-cov`、`pytest-html`、`pytest-xdist`。
 - 可选重型依赖：`docling` 放于 `requirements-docling.txt`，默认测试通过 `monkeypatch` 替换 `get_document_converter` / `_get_encoder` 验证提取与预览逻辑，无需在 CI 安装 ML 依赖。
 - LLM/MCP 隔离：通过 `process_prompt(..., model=..., mcp_client_factory=..., agent_factory=...)` 依赖注入与 `FakeChatModel`/`FakeMCPClient`/`FakeAgent` 替换真实调用，测试离线、确定、无需 API Key。
-- UI 隔离：单元层使用 `FakeStreamlit` 模拟界面 API；E2E 层使用官方 `streamlit.testing.v1.AppTest` 真实执行脚本，并通过替换 `requests.post` 接入 ASGI `TestClient`。
+- UI 隔离：单元层使用 `FakeStreamlit` 模拟界面 API（同时注入 `streamlit_app.st` 与 `message_actions.st`），对 `unsafe_allow_html` 注入的主题样式单独归档到 `style_blocks`，避免污染 `markdown_values` 文案断言；E2E 层使用官方 `streamlit.testing.v1.AppTest` 真实执行脚本，并通过替换 `requests.post` 接入 ASGI `TestClient`。
 - 配置隔离：所有环境变量用例均使用 `monkeypatch.setenv/delenv`；涉及 `importlib.reload` 的用例在 `finally` 中恢复环境并重新加载模块，避免跨用例污染。
 - 缓存隔离：`get_document_converter` 与 `_get_encoder` 使用 `lru_cache`，相关 fixture 在用例前后调用 `cache_clear()`。
 
@@ -213,11 +216,13 @@ FastAPI Client (client_server.py, 8080)
 | arXiv 网络不可达导致检索挂起 | `arxiv_server.build_arxiv_client()` 注入 `ARXIV_REQUEST_TIMEOUT=15s` 与 `ARXIV_NUM_RETRIES=1`；单测验证 timeout 注入、环境变量覆盖与非法配置快速失败 |
 | 上游异常导致 `/research` 无限等待 | `client_server.process_prompt()` 使用 `asyncio.wait_for` 限制整体执行时间 `RESEARCH_TIMEOUT=120s`（小于 Streamlit 读超时 300s），超时转换为脱敏 502；单测模拟挂起 Agent 验证 |
 | DocLing 首次解析下载模型被网络阻断 | `docling_server` 启动时加载 `.env`，支持 `HF_ENDPOINT` 指向镜像（如 `https://hf-mirror.com`）；首次下载约 505 MB 并缓存到 `~/.cache/huggingface`，在 README 与 `.env.template` 中给出配置与排错说明；默认关闭 OCR（`DOCLING_ENABLE_OCR=false`）避免 EasyOCR 再从 GitHub 下载权重 |
-| UI 状态跨运行污染 | 单元测试使用 FakeStreamlit 每例重置；E2E 使用独立 AppTest 实例 |
+| UI 状态跨运行污染 | 单元测试使用 FakeStreamlit 每例重置（同时注入主界面与操作模块）；E2E 使用独立 AppTest 实例 |
+| 前端文案残留英文或主题风格割裂 | 界面文案集中定义为中文常量，后端常见英文 `detail` 由 `_localize_error_detail` 映射；主题由 `.streamlit/config.toml` 与 `THEME_CSS` 共用同一组配色，单测校验关键色值、交互状态与配置一致性 |
+| 分享链接伪造/脚本注入/状态损坏 | 令牌严格按 URL 安全 Base64 校验并限制长度；回答内容序列化时转义 `</script>`、`&` 等敏感字符；点赞/收藏状态在缺失或类型损坏时安全回退 |
 | SSRF 变体绕过 | 校验协议白名单、凭证、localhost/子域/尾点、私网/回环/链路本地/保留地址、IPv4 映射 IPv6、十进制/十六进制/短格式混淆 IP；支持显式主机白名单 |
 | 性能阈值抖动 | 阈值宽松且覆盖并发/大文本防退化场景，不追求微基准精确值 |
 | 密钥进入镜像/仓库 | Dockerfile 不 COPY `.env`，compose 运行时 `env_file` 注入，`.gitignore` 忽略 `.env`，安全测试静态校验 |
-| Docker 部署依赖漂移与重复下载（DocLing） | `Dockerfile.docling` 基于 Python 3.10 显式固定与 `mcp==1.4.1` 兼容的 `pydantic==2.10.5` / `pydantic-core==2.27.2` / `pydantic-settings==2.7.1` / `python-dotenv==1.0.1`（避免 `pydantic 2.12+` 移除 `eval_type_backport` 导致 DocLing 容器启动即崩溃），并固定 `numpy==1.26.4` / `opencv-python-headless==4.11.0.86` 避免 pip 反复回溯下载大体积 wheel；`docker-compose.yml` 透传 `HF_ENDPOINT`/`HF_HOME`/`DOCLING_ENABLE_OCR`/`DOCLING_ALLOWED_HOSTS` 并挂载 `${HOME}/.cache/huggingface:/root/.cache/huggingface` 复用宿主机约 505 MB 模型缓存；README 补充 Docker daemon 启动与相关排错说明。静态安全基线测试验证 Dockerfile 不烘焙 `.env`、compose 通过 `env_file` 运行时注入密钥 |
+| Docker 部署依赖漂移与重复下载（DocLing） | `Dockerfile.docling` 基于 Python 3.10 显式固定与 `mcp==1.4.1` 兼容的 `pydantic==2.10.5` / `pydantic-core==2.27.2` / `pydantic-settings==2.7.1` / `python-dotenv==1.0.1`（避免 `pydantic 2.12+` 移除 `eval_type_backport` 导致 DocLing 容器启动即崩溃），并固定 `numpy==1.26.4` / `opencv-python-headless==4.11.0.86` 避免 pip 反复回溯下载大体积 wheel；`docker-compose.yml` 透传 `HF_ENDPOINT`/`HF_HOME`/`DOCLING_ENABLE_OCR`/`DOCLING_ALLOWED_HOSTS` 并挂载 `${HOME}/.cache/huggingface:/root/.cache/huggingface` 复用宿主机约 505 MB 模型缓存；README 补充 Docker daemon 启动与相关排错说明。静态安全基线测试验证 Dockerfile 不烘焙 `.env`、compose 通过 `env_file` 运行时注入密钥，并校验 Streamlit 镜像包含 `message_actions.py` 与 `.streamlit` 主题配置 |
 
 ## 13. 维护指南：新增测试
 
