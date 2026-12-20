@@ -237,8 +237,13 @@ bash kill_all.sh
 
 ### 方式二：Docker Compose 一键启动
 
+> 先确保 Docker Desktop / Docker 守护进程已启动（macOS 可执行 `open -a Docker`，等待 `docker info` 正常返回后再继续）。若报错 `failed to connect to the docker API at unix://.../.docker/run/docker.sock ... no such file or directory`，说明 Docker daemon 尚未启动。
+
 ```bash
-# 确保 .env 已填写 DEEPSEEK_API_KEY 等配置
+# 0) 确认 Docker daemon 就绪（macOS 若未启动先执行 open -a Docker）
+docker info >/dev/null
+
+# 1) 确保 .env 已填写 DEEPSEEK_API_KEY 等配置
 docker compose up -d --build
 
 # 查看状态与日志
@@ -259,6 +264,10 @@ docker compose down
 | streamlit-app | 8501 | Web UI（`/_stcore/health` 为健康检查） |
 
 > Compose 通过 `env_file: .env` 在运行时注入密钥，Dockerfile 不会把 `.env` 烘焙进镜像。
+>
+> DocLing 镜像（`docker/Dockerfile.docling`）基于 Python 3.10，显式固定了与 `mcp==1.4.1` 兼容的 `pydantic==2.10.5` / `pydantic-core==2.27.2` / `pydantic-settings==2.7.1` / `python-dotenv==1.0.1`，以及 `numpy==1.26.4` / `opencv-python-headless==4.11.0.86`，避免解析到不兼容的新版本导致容器重启或 pip 反复回溯下载大体积 wheel。
+>
+> `docker-compose.yml` 为 `docling-server` 透传 `HF_ENDPOINT`、`HF_HOME`、`DOCLING_ENABLE_OCR`、`DOCLING_ALLOWED_HOSTS`，并挂载 `${HOME}/.cache/huggingface:/root/.cache/huggingface` 复用宿主机已下载的 DocLing 模型缓存，容器首次解析 PDF 时无需重复下载约 505 MB 模型。
 
 ---
 
@@ -380,15 +389,17 @@ make hooks
 | 方法 | 路径 | 请求体 | 响应 | 说明 |
 | --- | --- | --- | --- | --- |
 | GET | `/health` | - | `{"status": "ok"}` | 存活探针 |
-| POST | `/research` | `{"prompt": "..."}`（1~8000 字符，非空白） | `{"messages": [{"human": "..."}, {"ai": "..."}]}` | 调用 ReAct Agent 完成研究问答 |
+| POST | `/research` | `{"prompt": "..."}`（1~32000 字符，非空白） | `{"messages": [{"human": "..."}, {"ai": "..."}]}` | 调用 ReAct Agent 完成研究问答 |
 
-错误码：`422` 请求校验失败；`503` 缺少 `DEEPSEEK_API_KEY` 等配置；`502` Agent/上游执行失败或整体执行超过 `RESEARCH_TIMEOUT`（约 120 秒）时返回，响应已脱敏，不泄漏堆栈与密钥。
+错误码：`422` 请求校验失败（UI 会直接展示后端返回的可读校验 `detail`）；`503` 缺少 `DEEPSEEK_API_KEY` 等配置；`502` Agent/上游执行失败或整体执行超过 `RESEARCH_TIMEOUT`（约 120 秒）时返回，响应已脱敏，不泄漏堆栈与密钥。
+
+多轮会话说明：Streamlit 会把当前会话历史展平为单个 prompt 发送；为避免长回答后历史超限触发 422，前端通过 `MAX_HISTORY_CHARS = 30000`（低于后端 32000 上限）自动保留最近的连续历史并丢弃更早消息。
 
 ### MCP 工具
 
 | 服务 | 工具 | 参数 | 返回 |
 | --- | --- | --- | --- |
-| arXiv (8000) | `search_arxiv` | `query`（<= 500 字符）、`max_results`（1~50） | 格式化论文列表或 `No articles found for query: ...` |
+| arXiv (8000) | `search_arxiv` | `query`（<= 500 字符）、`max_results`（1~50） | 格式化论文列表（含真实 `Abs Url` 与 `PDF Url`）或 `No articles found for query: ...` |
 | DocLing (8001) | `extract_article_content` | `article_url`（http/https、防 SSRF） | 论文 Markdown 全文 |
 | DocLing (8001) | `get_article_preview` | `article_url`、`chunk_size`（1~200000） | 前 `chunk_size` token 预览 |
 
@@ -399,21 +410,27 @@ make hooks
 ### 模块职责速查
 
 - `app_config.py`：`get_env_str/int/float/bool`，统一空白回退、范围/布尔校验与 `ConfigurationError`，错误信息不泄漏取值；
-- `arxiv_server.py`：`validate_search_arguments`、`build_arxiv_client`（注入 `ARXIV_REQUEST_TIMEOUT` 与 `ARXIV_NUM_RETRIES`）、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
+- `arxiv_server.py`：`validate_search_arguments`、`build_arxiv_client`（注入 `ARXIV_REQUEST_TIMEOUT` 与 `ARXIV_NUM_RETRIES`）、`Article.from_arxiv_result`（提取真实 `Abs Url` 与 `PDF Url`）、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
 - `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`（首次转换下载并缓存模型，默认通过 `DOCLING_ENABLE_OCR` 关闭 OCR）、`first_lines`、两个 MCP 工具；启动时加载 `.env`，`docling`/`tiktoken` 懒加载并缓存；
-- `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入与 `RESEARCH_TIMEOUT` 整体超时）与 FastAPI 路由；
-- `streamlit_app.py`：纯函数 `query_research_assistant`、`build_message_history`、`extract_ai_response`、`error_detail` 与界面 `main`。
+- `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入与 `RESEARCH_TIMEOUT` 整体超时）、`AGENT_SYSTEM_PROMPT`（通过 `state_modifier` 强制仅引用工具返回的真实链接、禁止编造 arXiv 编号）、`MAX_PROMPT_LENGTH=32000` 请求校验与 FastAPI 路由；
+- `streamlit_app.py`：纯函数 `query_research_assistant`（HTTP 错误优先展示后端 `detail`）、`build_message_history`（支持 `max_chars` 自动裁剪旧历史，预算 `MAX_HISTORY_CHARS=30000`）、`extract_ai_response`、`error_detail` 与界面 `main`。
 
 ### 常见问题
 
 | 现象 | 原因与处理 |
 | --- | --- |
+| 多轮追问或长会话报 `422 Unprocessable Entity` / `String should have at most 32000 characters` | 旧版本后端 prompt 上限为 8000 且多轮历史未裁剪；当前后端已放宽到 32000、前端按 30000 字符自动保留最近历史并展示可读校验信息。若仍出现，请重启 `client_server.py` 与 `streamlit_app.py`，并缩短单条输入或点击 New Chat 开启新会话 |
+| 点击论文链接提示 `Article identifier '2507.xxxxx' not recognized` 等 arXiv 404 | 模型可能编造占位 arXiv 链接；`search_arxiv` 输出已补充真实 `Abs Url`/`PDF Url`，`client_server.py` 通过 `AGENT_SYSTEM_PROMPT` 强制追问链接时重新调用 `search_arxiv` 且仅引用工具返回的真实链接。请重启 `arxiv_server.py`、`client_server.py` 与 `streamlit_app.py` 后重新提问，不要沿用旧会话中的占位链接 |
 | `/research` 返回 503 且提示 `DEEPSEEK_API_KEY` | `.env` 未配置或为空白；在 `.env` 中设置 `DEEPSEEK_API_KEY` 后重启 `client_server.py` |
 | Streamlit 报 `Error connecting to API: ... Read timed out. (read timeout=300.0)` | 后端在 300 秒内未返回；先确认四个服务已重启并加载最新超时配置，再用 `curl -m 8 -o /dev/null -w '%{http_code}\n' 'https://export.arxiv.org/api/query?search_query=all:electron&max_results=1'` 检查 arXiv 是否可达；若卡在 DocLing 首次模型下载见下一行。重启后即使上游异常，`/research` 也会在 `RESEARCH_TIMEOUT`（默认 120 秒）内返回脱敏 502 |
 | 修改代码或 `.env` 后行为没有变化 | 本地四个服务都是常驻进程，且超时/镜像等配置在模块导入时读取；先执行 `bash kill_all.sh`，再重新启动 `run_*.sh` 对应服务 |
 | 日志提示 `ModuleNotFoundError: No module named 'docling'` | 未安装可选依赖；执行 `pip install -r requirements-docling.txt` |
 | 本地运行脚本找不到 `python`/`streamlit` | 启动脚本会自动优先使用 `.venv`；若 `.venv` 不存在或依赖缺失，执行 `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt` |
 | Docker 构建依赖下载缓慢 | 在 `.env` 设置 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple` 等镜像变量后重建 |
+| `docker compose up -d --build` 报错 `failed to connect to the docker API at unix://.../.docker/run/docker.sock ... no such file or directory` | Docker Desktop / 守护进程未启动；macOS 执行 `open -a Docker`，等待 `docker info` 正常返回后重试 |
+| `docling-server` 容器反复重启，日志出现 `ImportError: cannot import name 'eval_type_backport' from 'pydantic._internal._typing_extra'` | 未固定的 `pydantic 2.12+` 移除了 `eval_type_backport`，与 `mcp==1.4.1` 不兼容；`Dockerfile.docling` 已固定 `pydantic==2.10.5` 组合，执行 `docker compose build docling-server && docker compose up -d` 重建镜像（若仍有旧层缓存可加 `--no-cache`） |
+| Docker 构建 DocLing 镜像时 pip 长时间停留在下载多个 `opencv-python-headless` / `numpy` 版本 | `langchain 0.3.17` 在 Python < 3.12 要求 `numpy<2`，未固定版本时 pip 会反复回溯下载大体积 wheel；`Dockerfile.docling` 已固定 `numpy==1.26.4` 与 `opencv-python-headless==4.11.0.86`，重新构建即可，无需手动中断 |
+| DocLing 容器首次解析 PDF 仍重复下载约 505 MB 模型 | 确认 `docker-compose.yml` 已挂载 `${HOME}/.cache/huggingface:/root/.cache/huggingface` 且 `.env` 中 `HF_ENDPOINT` 可达；宿主机缓存可检查 `ls ~/.cache/huggingface/hub`，重建容器前不要删除该目录 |
 | DocLing 抓取被 SSRF 策略拦截 | 仅允许公网地址；如确需访问特定主机，通过 `DOCLING_ALLOWED_HOSTS` 显式放行 |
 | 首次解析 PDF 卡住或极慢 | DocLing 首次转换需从 HuggingFace 下载约 505 MB 模型（`ds4sd/docling-models` v2.1.0）并缓存到 `~/.cache/huggingface`；若 `huggingface.co` 不可达或解析到异常 IP（进程出现大量 `SYN_SENT`），在 `.env` 设置 `HF_ENDPOINT=https://hf-mirror.com` 后重启 `docling_server.py`，也可提前执行 `HF_ENDPOINT=https://hf-mirror.com .venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('ds4sd/docling-models', revision='v2.1.0')"` 预下载模型。项目默认关闭 OCR（`DOCLING_ENABLE_OCR=false`）以避免 EasyOCR 再从 GitHub 下载模型；若需解析扫描版 PDF 且开启 OCR，首次转换需额外下载 EasyOCR 权重 |
 | 端口冲突 | 通过 `ARXIV_SERVER_PORT` / `DOCLING_SERVER_PORT` / `CLIENT_PORT` 调整，或执行 `bash kill_all.sh` |

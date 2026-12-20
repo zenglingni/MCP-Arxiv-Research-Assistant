@@ -29,15 +29,21 @@ class _TestClientResponseAdapter:
     """将 httpx 响应适配为 requests.Response 的最小接口。"""
 
     def __init__(self, response) -> None:
+        """保存 httpx 响应对象供适配器方法复用。"""
         self._response = response
 
     def raise_for_status(self) -> None:
+        """状态码 >= 400 时抛出带 response 的 HTTPError（与 requests 行为一致）。"""
         if self._response.status_code >= 400:
-            raise requests.exceptions.HTTPError(
+            error = requests.exceptions.HTTPError(
                 f"{self._response.status_code} Error"
             )
+            # 挂载响应使 streamlit_app 能读取并展示后端返回的可读 detail。
+            error.response = self._response
+            raise error
 
     def json(self):
+        """解析 JSON 响应体，非法 JSON 统一转为 ValueError 供 UI 捕获。"""
         try:
             return self._response.json()
         except ValueError as exc:
@@ -58,11 +64,12 @@ def wired_client(monkeypatch):
     monkeypatch.setattr(client_server, "get_model", lambda: FakeChatModel())
     monkeypatch.setattr(client_server, "build_mcp_client", lambda: FakeMCPClient())
     monkeypatch.setattr(
-        client_server, "create_react_agent", lambda model, tools: agent
+        client_server, "create_react_agent", lambda model, tools, **kwargs: agent
     )
     test_client = TestClient(client_server.app)
 
     def fake_post(url, headers=None, json=None, timeout=None):
+        """模拟 requests.post：忽略主机名，直接按路径调用本地 ASGI 应用。"""
         # 忽略主机名，直接按路径调用本地 ASGI 应用
         response = test_client.post("/research", json=json)
         return _TestClientResponseAdapter(response)
@@ -113,16 +120,36 @@ def test_streamlit_surfaces_backend_error_status(wired_client, monkeypatch):
     """异常：后端返回 502 时 UI 捕获 HTTP 错误并给出可读提示。"""
 
     class BrokenAgent:
+        """模拟执行失败的 Agent 替身，用于验证 502 脱敏错误链路。"""
+
         async def ainvoke(self, payload, debug=False):
+            """固定抛出内部异常，确保响应不泄漏敏感细节。"""
             raise RuntimeError("internal failure detail")
 
     monkeypatch.setattr(
-        client_server, "create_react_agent", lambda model, tools: BrokenAgent()
+        client_server, "create_react_agent", lambda model, tools, **kwargs: BrokenAgent()
     )
     payload = streamlit_app.query_research_assistant("trigger failure")
     assert payload is None
     assert wired_client.errors and wired_client.errors[0].startswith(
         "Error connecting to API:"
     )
+    assert "Failed to process the research request." in wired_client.errors[0]
     assert "internal failure detail" not in wired_client.errors[0]
+    assert wired_client.agent.calls == []
+
+
+@pytest.mark.error
+@pytest.mark.core_path("ui_chat")
+def test_streamlit_surfaces_fastapi_validation_detail(wired_client):
+    """异常：超长 prompt 触发 FastAPI 422 时 UI 展示可读校验信息。"""
+    payload = streamlit_app.query_research_assistant(
+        "x" * (client_server.MAX_PROMPT_LENGTH + 1)
+    )
+    assert payload is None
+    assert len(wired_client.errors) == 1
+    assert wired_client.errors[0].startswith("Error connecting to API:")
+    assert "at most" in wired_client.errors[0]
+    assert str(client_server.MAX_PROMPT_LENGTH) in wired_client.errors[0]
+    assert "422 Client Error" not in wired_client.errors[0]
     assert wired_client.agent.calls == []

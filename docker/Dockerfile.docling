@@ -1,3 +1,4 @@
+# DocLing MCP 镜像：预装 CPU 版 PyTorch 与固定版本依赖，避免 CUDA 体积与依赖漂移。
 FROM python:3.10-slim
 
 WORKDIR /app
@@ -65,6 +66,18 @@ RUN set -- --index-url "$PIP_INDEX_URL" --timeout 120 --retries 5; \
     langgraph-checkpoint==2.0.9 \
     langgraph-sdk==0.1.48 \
     tiktoken==0.8.0
+
+# 对齐 requirements.txt，并固定与 Python 3.10 兼容的 numpy/opencv 组合：
+# * pydantic 2.12+ 移除了 eval_type_backport，会导致 mcp==1.4.1 导入失败；
+# * langchain 0.3.17 在 Python < 3.12 要求 numpy<2，显式固定避免
+#   opencv-python-headless 解析时反复回退下载大体积 wheel。
+RUN pip install --no-cache-dir --index-url "$PIP_INDEX_URL" --timeout 120 --retries 5 \
+    pydantic==2.10.5 \
+    pydantic-core==2.27.2 \
+    pydantic-settings==2.7.1 \
+    python-dotenv==1.0.1 \
+    numpy==1.26.4 \
+    opencv-python-headless==4.11.0.86
 
 EXPOSE 8001
 

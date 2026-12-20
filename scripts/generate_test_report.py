@@ -23,7 +23,8 @@ from typing import Any
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = ROOT_DIR / "reports" / "TEST_REPORT.md"
 
-# 前置检查与修复阶段完成的缺陷修复清单（供报告“质量评估”章节展示）
+# 前置检查与修复阶段完成的缺陷修复清单（供报告“质量评估”章节展示）。
+# 每条记录包含：涉及模块/范围、原缺陷、修复措施，生成 Markdown 时渲染为表格行。
 FIXED_DEFECTS = [
     {
         "area": "arxiv_server.py",
@@ -54,6 +55,33 @@ FIXED_DEFECTS = [
         "active_chat_id 损坏导致 radio index 越界；API 地址硬编码",
         "fix": "增加可配置超时与状态码/JSON/类型校验；拆分为可单测纯函数；"
         "会话状态损坏时降级恢复；新增 error_detail 兼容 422 列表错误；API 地址环境变量化",
+    },
+    {
+        "area": "论文链接幻觉（本次回归修复）",
+        "issue": "Streamlit 多轮只保留最终回复文本，模型在追问“没有链接吗”时缺少可用链接，"
+        "编造出 2507.xxxxx 等占位 arXiv 编号，用户点击后 arXiv 返回 Article identifier not recognized",
+        "fix": "search_arxiv 结果新增真实 Abs Url（与 PDF Url 一同返回）并更新工具描述；"
+        "client_server 新增 AGENT_SYSTEM_PROMPT 并通过 state_modifier 注入 ReAct Agent，"
+        "强制涉及论文/链接的追问重新调用 search_arxiv 且仅引用工具返回的真实 URL、禁止编造占位 arXiv 编号；"
+        "实测 DeepSeek 会重新检索并拒绝编造链接；补充单测/集成断言",
+    },
+    {
+        "area": "多轮对话 422（本次回归修复）",
+        "issue": "多轮会话把全部历史展平发送，长回答后 prompt 超过 8000 字符上限触发 FastAPI 422；"
+        "Streamlit 直接展示原始 HTTPError 文本，用户无法得知具体原因",
+        "fix": "后端 MAX_PROMPT_LENGTH 放宽到 32000；前端新增 MAX_HISTORY_CHARS=30000 自动保留最近历史；"
+        "HTTP 4xx/5xx 优先解析并展示后端 detail（兼容字符串与 422 列表），无法解析时回退异常文本；"
+        "补充单元/集成/E2E 回归用例",
+    },
+    {
+        "area": "Docker 部署（DocLing 镜像与缓存）",
+        "issue": "Docker Desktop 未启动时 socket 不存在导致 compose 无法连接；docling 镜像未固定 pydantic 版本，"
+        "解析到 pydantic 2.14.4 后与 mcp==1.4.1 不兼容（缺少 eval_type_backport）导致容器反复重启；"
+        "compose 未传递 HF_ENDPOINT，且容器内没有宿主机模型缓存，首次解析会重复下载约 505MB 模型",
+        "fix": "Dockerfile.docling 固定 pydantic==2.10.5/pydantic-core==2.27.2/pydantic-settings==2.7.1/"
+        "python-dotenv==1.0.1 及 numpy==1.26.4/opencv-python-headless==4.11.0.86；"
+        "docker-compose 透传 HF_ENDPOINT/DOCLING_ENABLE_OCR/DOCLING_ALLOWED_HOSTS 并挂载 "
+        "${HOME}/.cache/huggingface 复用宿主机模型缓存；README 补充 Docker 启动与排错说明",
     },
     {
         "area": "网络超时与依赖下载",
@@ -301,7 +329,12 @@ def build_markdown(
     gate_report: dict[str, Any],
     manifest: dict[str, Any],
 ) -> str:
-    """组装完整 Markdown 测试报告字符串。"""
+    """组装完整 Markdown 测试报告字符串。
+
+    报告按固定章节顺序拼接：门禁结论 -> 核心路径覆盖 -> 执行统计 ->
+    模块覆盖率 -> 已修复缺陷 -> 资产清单/复现命令/已知限制。
+    """
+    # 使用 UTC 时间保证不同时区/CI 环境生成的报告一致可追溯。
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = [
         "# MCP Arxiv Research Assistant 正式测试报告",

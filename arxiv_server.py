@@ -3,6 +3,12 @@
 对外暴露 ``search_arxiv`` MCP 工具：按关键词检索 arXiv 论文，
 并将每篇匹配的论文格式化为可读文本摘要返回。
 
+输出格式约定（供 ReAct Agent 直接引用，禁止模型自行拼接或编造链接）：
+* ``Title`` / ``Date``：论文标题与发布日期；
+* ``Abs Url``：来自 ``arxiv.Result.links`` 的 arXiv 摘要页真实链接；
+* ``PDF Url``：来自 ``arxiv.Result.links`` 的 PDF 下载链接，DocLing 工具使用该链接解析全文；
+* 摘要预览：最多保留摘要前 3 行，控制返回文本长度避免挤占 LLM 上下文。
+
 工具执行严格的输入校验，将阻塞的网络/XML 解析工作放到工作线程执行
 （避免阻塞 SSE 事件循环），并把底层异常包装为可读的错误信息，
 不向调用方泄漏原始 traceback。
@@ -63,12 +69,22 @@ mcp = FastMCP(
 
 
 class Article(BaseModel):
-    """单条 arXiv 检索结果的可序列化表示。"""
+    """单条 arXiv 检索结果的可序列化表示。
+
+    字段说明：
+        title: 论文标题；缺失时归一化为空字符串。
+        summary: 论文摘要；渲染时最多展示前 3 行。
+        published_date: 发布日期（``YYYY-MM-DD``）；缺失时为空字符串。
+        pdf_link: PDF 下载链接，供 DocLing 工具解析全文；缺失的条目会在检索结果中被过滤。
+        abs_link: arXiv 摘要页链接（``Abs Url``），供模型生成可点击的真实论文链接；
+            格式异常或缺少 ``/abs/`` 链接时为 ``None``，但不会影响该条目本身。
+    """
 
     title: str
     summary: str
     published_date: str
     pdf_link: Optional[str]
+    abs_link: Optional[str] = None
 
     @classmethod
     def from_arxiv_result(cls, result: arxiv.Result) -> "Article":
@@ -77,8 +93,14 @@ class Article(BaseModel):
         缺失的链接、摘要或发布日期（可能出现在格式异常的 arXiv 条目中）
         会被归一化处理，而不是抛出 ``AttributeError``。
         """
+        # ``links`` 可能为 ``None`` 或缺失；先统一转成字符串再按路径区分：
+        # /pdf/ 为 PDF 直链，/abs/ 为 arXiv 摘要页链接（两者都是真实返回值，
+        # 后续会原样提供给模型，避免模型自行猜测编号）。
         links = getattr(result, "links", None) or []
-        pdf_links = [str(link) for link in links if "/pdf/" in str(link)]
+        link_strings = [str(link) for link in links]
+        pdf_links = [link for link in link_strings if "/pdf/" in link]
+        abs_links = [link for link in link_strings if "/abs/" in link]
+        # ``published`` 可能为 None，此时返回空日期占位而不抛异常。
         published = getattr(result, "published", None)
         published_date = published.strftime("%Y-%m-%d") if published is not None else ""
         return cls(
@@ -86,13 +108,17 @@ class Article(BaseModel):
             summary=getattr(result, "summary", "") or "",
             published_date=published_date,
             pdf_link=pdf_links[0] if pdf_links else None,
+            abs_link=abs_links[0] if abs_links else None,
         )
 
     def __str__(self) -> str:
+        """渲染为 LLM 可读文本，包含真实 ``Abs Url`` 与 ``PDF Url``。"""
+        # 摘要只取前 3 行，避免单篇论文占用过多上下文；完整摘要可由 PDF 解析获取。
         summary_preview = "\n".join(self.summary.splitlines()[:3])
         return (
             f"Title: {self.title}\n"
             f"Date: {self.published_date}\n"
+            f"Abs Url: {self.abs_link}\n"
             f"PDF Url: {self.pdf_link}\n\n"
             f"{summary_preview}\n[...]"
         )
@@ -120,6 +146,7 @@ def validate_search_arguments(query: Any, max_results: Any) -> tuple[str, int]:
             f"`query` must be at most {MAX_QUERY_LENGTH} characters long."
         )
     if isinstance(max_results, bool) or not isinstance(max_results, int):
+        # bool 是 int 的子类，必须显式排除，避免 True/False 被当作 1/0 通过校验。
         raise ValueError("`max_results` must be an integer.")
     if max_results < 1 or max_results > MAX_RESULTS_UPPER_BOUND:
         raise ValueError(
@@ -170,15 +197,26 @@ def get_articles_content(query: str, max_results: int) -> list[Article]:
     articles = (
         Article.from_arxiv_result(result) for result in client.results(search)
     )
+    # 只返回包含 PDF 链接的条目：后续 extract_article_content / get_article_preview
+    # 依赖 PDF URL，缺少该链接的结果无法进一步解析全文。
     return [article for article in articles if article.pdf_link is not None]
 
 
 @mcp.tool(
     name="search_arxiv",
-    description="Get `max_results` articles for a given search query on Arxiv.",
+    description=(
+        "Get `max_results` articles for a given search query on Arxiv. "
+        "Each result includes verified `Abs Url` and `PDF Url` links that must be "
+        "cited verbatim without fabricating arXiv identifiers."
+    ),
 )
 async def get_articles(query: str, max_results: int) -> str:
-    """根据查询词在 arXiv 获取 ``max_results`` 篇论文。"""
+    """根据查询词在 arXiv 获取 ``max_results`` 篇论文。
+
+    返回值是带分隔符（``-------``）的文本列表，包含真实 ``Abs Url`` 与
+    ``PDF Url``；无结果时返回明确提示而不是空字符串，便于模型区分
+    “检索失败”和“没有匹配论文”。
+    """
     # 先在事件循环内完成参数校验，非法参数无需再触发线程调度。
     normalized_query, validated_max_results = validate_search_arguments(
         query, max_results
@@ -189,12 +227,16 @@ async def get_articles(query: str, max_results: int) -> str:
         validated_max_results,
     )
     try:
+        # arxiv 客户端内部使用阻塞式 requests，放入工作线程避免阻塞 SSE 事件循环。
         articles = await asyncio.to_thread(
             get_articles_content, normalized_query, validated_max_results
         )
     except ValueError:
+        # 参数/业务校验异常保留原始类型，直接返回给调用方以便定位输入问题。
         raise
     except Exception as exc:  # arxiv 客户端可能抛出网络/解析异常
+        # 网络或 XML 解析异常统一包装为 RuntimeError 并保留日志堆栈，
+        # 对外只暴露可读摘要，不泄漏底层 traceback。
         logger.exception("arXiv search failed for query '%s'", normalized_query)
         raise RuntimeError(f"Failed to search arXiv: {exc}") from exc
 

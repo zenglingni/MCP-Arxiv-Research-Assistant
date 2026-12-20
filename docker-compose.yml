@@ -1,4 +1,8 @@
+# 四服务编排：arxiv-server / docling-server 为基础 MCP 服务，
+# client-server 通过健康检查等待两个 MCP 就绪后再启动，
+# streamlit-app 再等待 client-server 健康；密钥仅在运行时通过 .env 注入。
 services:
+  # arXiv 检索 MCP 服务（SSE 8000）
   arxiv-server:
     build:
       context: .
@@ -19,6 +23,7 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # DocLing PDF 解析 MCP 服务（SSE 8001）
   docling-server:
     build:
       context: .
@@ -33,6 +38,14 @@ services:
     environment:
       DOCLING_SERVER_HOST: 0.0.0.0
       DOCLING_SERVER_PORT: "8001"
+      # 与本地 .env / 模型缓存对齐，避免容器首次解析时重复下载 505MB 模型
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      HF_HOME: /root/.cache/huggingface
+      DOCLING_ENABLE_OCR: ${DOCLING_ENABLE_OCR:-false}
+      DOCLING_ALLOWED_HOSTS: ${DOCLING_ALLOWED_HOSTS:-}
+    volumes:
+      # 挂载宿主机 HuggingFace 缓存：容器复用已下载的 DocLing 模型，避免重复下载约 505MB
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8001), 3); s.close()"]
       interval: 10s
@@ -41,6 +54,7 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  # FastAPI 协调服务（8080）：运行 ReAct Agent 并聚合两个 MCP 服务
   client-server:
     build:
       context: .
@@ -71,6 +85,7 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # Streamlit 聊天界面（8501）
   streamlit-app:
     build:
       context: .

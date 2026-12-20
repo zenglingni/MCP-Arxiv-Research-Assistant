@@ -65,6 +65,7 @@ def test_dangerous_schemes_and_credentials_rejected_before_conversion(monkeypatc
     conversion_attempted = {"flag": False}
 
     def fake_converter():
+        """记录转换器是否被调用，用于证明非法 URL 在转换前已被拦截。"""
         conversion_attempted["flag"] = True
         return object()
 
@@ -89,6 +90,7 @@ def test_arxiv_rejects_oversized_query_without_network(monkeypatch):
     network_called = {"flag": False}
 
     def fake_client():
+        """记录网络客户端是否被创建，用于证明参数拦截发生在联网前。"""
         network_called["flag"] = True
         return object()
 
@@ -122,6 +124,7 @@ def test_research_endpoint_does_not_leak_internal_exceptions(monkeypatch):
     """异常（安全）：未预期异常响应中不包含密钥/路径/堆栈信息。"""
 
     async def failing(prompt):
+        """模拟包含密钥/路径/堆栈信息的内部异常，验证 API 响应脱敏。"""
         raise RuntimeError(
             "sk-live-secret-token leaked at /srv/app/client_server.py line 42"
         )

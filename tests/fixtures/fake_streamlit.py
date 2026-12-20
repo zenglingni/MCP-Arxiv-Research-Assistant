@@ -20,18 +20,22 @@ class FakeSessionState:
     """支持属性访问与 ``in`` 判断的会话状态容器。"""
 
     def __init__(self, initial: dict[str, Any] | None = None) -> None:
+        """用初始字典初始化底层状态存储（绕过 __setattr__ 避免写入自身）。"""
         object.__setattr__(self, "_data", dict(initial or {}))
 
     def __contains__(self, key: str) -> bool:
+        """支持 ``"chats" in st.session_state`` 风格的成员判断。"""
         return key in self._data
 
     def __getattr__(self, key: str) -> Any:
+        """按属性名读取状态；缺失时按真实 Streamlit 行为抛 AttributeError。"""
         try:
             return self._data[key]
         except KeyError as exc:
             raise AttributeError(key) from exc
 
     def __setattr__(self, key: str, value: Any) -> None:
+        """按属性名写入状态存储。"""
         self._data[key] = value
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +47,7 @@ class FakeStreamlit:
     """模拟 ``streamlit`` 模块暴露给 ``streamlit_app.main`` 的接口。"""
 
     def __init__(self, state: dict[str, Any] | None = None) -> None:
+        """初始化会话状态、模拟输入值与各类渲染调用记录容器。"""
         self.session_state = FakeSessionState(state)
         self.raise_on_rerun = True
         self.rerun_calls = 0
@@ -67,40 +72,50 @@ class FakeStreamlit:
         """与真实 Streamlit 一致：st.sidebar 本身即可作为上下文管理器使用。"""
         @contextmanager
         def _sidebar_context():
+            """侧边栏上下文管理器：原样产出当前 FakeStreamlit 实例。"""
             yield self
 
         return _sidebar_context()
 
     @contextmanager
     def chat_message(self, role: str):
+        """记录聊天消息角色并原样产出上下文对象。"""
         self.chat_message_roles.append(role)
         yield self
 
     @contextmanager
     def spinner(self, label: str = ""):
+        """记录 loading 文案并原样产出上下文对象。"""
         self.spinner_labels.append(label)
         yield self
 
     # ---- 页面元素 ----
     def set_page_config(self, **kwargs: Any) -> None:
+        """记录页面配置参数。"""
         self.page_configs.append(kwargs)
 
     def title(self, text: str) -> None:
+        """记录页面主标题。"""
         self.titles.append(text)
 
     def write(self, text: str) -> None:
+        """记录普通文本输出（如侧边栏标题）。"""
         self.writes.append(text)
 
     def caption(self, text: str) -> None:
+        """记录底部说明文案。"""
         self.captions.append(text)
 
     def markdown(self, text: str) -> None:
+        """记录 Markdown 渲染内容（用户输入与助手回复）。"""
         self.markdown_values.append(text)
 
     def error(self, text: str) -> None:
+        """记录错误提示文案，供测试断言错误展示。"""
         self.error_values.append(text)
 
     def button(self, label: str, key: str | None = None) -> bool:
+        """记录按钮调用并按测试预设返回是否被点击。"""
         self.button_calls.append({"label": label, "key": key})
         return bool(self.button_responses.get(key or label, False))
 
@@ -112,6 +127,7 @@ class FakeStreamlit:
         label_visibility: str = "visible",
         index: int = 0,
     ) -> str:
+        """模拟单选框：记录选项信息并返回测试指定值或 index 对应项。"""
         # 支持测试指定选中值，否则按 Streamlit 语义回退到 index 对应项
         selected = self.radio_value if self.radio_value in options else options[index]
         rendered = format_func(selected) if format_func else selected
@@ -128,6 +144,7 @@ class FakeStreamlit:
         return selected
 
     def chat_input(self, placeholder: str = "") -> str | None:
+        """模拟聊天输入框：记录 placeholder 并在消费后清空输入值。"""
         self.chat_input_calls.append(placeholder)
         value = self.chat_input_value
         # 模拟输入值仅在本次 run 消费一次
@@ -135,6 +152,7 @@ class FakeStreamlit:
         return value
 
     def rerun(self) -> None:
+        """模拟 st.rerun()：递增计数并按配置抛出中断信号。"""
         self.rerun_calls += 1
         if self.raise_on_rerun:
             raise RerunTriggered()

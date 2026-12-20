@@ -24,15 +24,18 @@ class _FakeResponse:
     """最小化 requests.Response 替身：支持 status 检查与 JSON 解析。"""
 
     def __init__(self, payload=None, *, json_error: Exception | None = None, status_error=None):
+        """保存预设响应体、JSON 解析异常与状态异常。"""
         self.payload = payload
         self.json_error = json_error
         self.status_error = status_error
 
     def raise_for_status(self) -> None:
+        """在预设了状态异常时抛出，模拟 requests 的非 2xx 行为。"""
         if self.status_error is not None:
             raise self.status_error
 
     def json(self):
+        """返回预设响应体；配置了 json_error 时模拟非法 JSON。"""
         if self.json_error is not None:
             raise self.json_error
         return self.payload
@@ -58,6 +61,7 @@ def test_query_research_assistant_posts_prompt_and_returns_payload(monkeypatch):
     expected_payload = {"messages": [{"ai": "answer"}]}
 
     def fake_post(url, headers=None, json=None, timeout=None):
+        """记录请求参数并返回预设成功响应。"""
         captured.update(url=url, headers=headers, json=json, timeout=timeout)
         return _FakeResponse(expected_payload)
 
@@ -84,6 +88,7 @@ def test_query_research_assistant_uses_explicit_overrides(monkeypatch):
     captured: dict = {}
 
     def fake_post(url, headers=None, json=None, timeout=None):
+        """记录 URL 与超时并返回成功响应。"""
         captured.update(url=url, timeout=timeout)
         return _FakeResponse({"ok": True})
 
@@ -103,6 +108,7 @@ def test_query_research_assistant_handles_connection_error(monkeypatch):
     errors = _install_fake_st(monkeypatch)
 
     def fake_post(*args, **kwargs):
+        """模拟连接失败，固定抛出 ConnectionError。"""
         raise requests.exceptions.ConnectionError("connection refused")
 
     monkeypatch.setattr(streamlit_app.requests, "post", fake_post)
@@ -114,7 +120,7 @@ def test_query_research_assistant_handles_connection_error(monkeypatch):
 
 @pytest.mark.error
 def test_query_research_assistant_handles_http_error_status(monkeypatch):
-    """异常：非 2xx HTTP 状态码触发 raise_for_status 并提示错误。"""
+    """异常：无响应体的 HTTP 错误回退到底层异常文本并提示错误。"""
     errors = _install_fake_st(monkeypatch)
     http_error = requests.exceptions.HTTPError("500 Server Error")
     monkeypatch.setattr(
@@ -123,7 +129,86 @@ def test_query_research_assistant_handles_http_error_status(monkeypatch):
         lambda *a, **k: _FakeResponse({"detail": "x"}, status_error=http_error),
     )
     assert streamlit_app.query_research_assistant("hi") is None
-    assert errors and errors[0].startswith("Error connecting to API:")
+    assert errors == ["Error connecting to API: 500 Server Error"]
+
+
+@pytest.mark.error
+@pytest.mark.core_path("ui_chat")
+def test_query_research_assistant_surfaces_http_error_string_detail(monkeypatch):
+    """异常：HTTP 错误优先展示后端返回的字符串 detail。"""
+    errors = _install_fake_st(monkeypatch)
+    error_response = _FakeResponse(
+        {"detail": "`prompt` must be at most 32000 characters long."}
+    )
+    http_error = requests.exceptions.HTTPError(
+        "422 Client Error: Unprocessable Entity"
+    )
+    http_error.response = error_response
+    monkeypatch.setattr(
+        streamlit_app.requests,
+        "post",
+        lambda *a, **k: _FakeResponse(status_error=http_error),
+    )
+    assert streamlit_app.query_research_assistant("hi") is None
+    assert errors == [
+        "Error connecting to API: `prompt` must be at most 32000 characters long."
+    ]
+
+
+@pytest.mark.error
+def test_query_research_assistant_surfaces_http_error_validation_detail(monkeypatch):
+    """异常：FastAPI 422 的 detail 列表被拼接并展示给用户。"""
+    errors = _install_fake_st(monkeypatch)
+    error_response = _FakeResponse(
+        {
+            "detail": [
+                {
+                    "loc": ["body", "prompt"],
+                    "msg": "String should have at most 32000 characters",
+                    "type": "string_too_long",
+                }
+            ]
+        }
+    )
+    http_error = requests.exceptions.HTTPError("422 Unprocessable Entity")
+    http_error.response = error_response
+    monkeypatch.setattr(
+        streamlit_app.requests,
+        "post",
+        lambda *a, **k: _FakeResponse(status_error=http_error),
+    )
+    assert streamlit_app.query_research_assistant("hi") is None
+    assert errors == [
+        "Error connecting to API: String should have at most 32000 characters"
+    ]
+
+
+@pytest.mark.error
+def test_query_research_assistant_http_error_falls_back_on_unreadable_body(
+    monkeypatch,
+):
+    """异常：HTTP 错误响应体非法 JSON 或无 detail 时回退到底层错误文本。"""
+    errors = _install_fake_st(monkeypatch)
+    invalid_json_error = requests.exceptions.HTTPError("502 Bad Gateway")
+    invalid_json_error.response = _FakeResponse(json_error=ValueError("not json"))
+    monkeypatch.setattr(
+        streamlit_app.requests,
+        "post",
+        lambda *a, **k: _FakeResponse(status_error=invalid_json_error),
+    )
+    assert streamlit_app.query_research_assistant("hi") is None
+    assert errors == ["Error connecting to API: 502 Bad Gateway"]
+
+    errors.clear()
+    no_detail_error = requests.exceptions.HTTPError("503 Service Unavailable")
+    no_detail_error.response = _FakeResponse({"unexpected": True})
+    monkeypatch.setattr(
+        streamlit_app.requests,
+        "post",
+        lambda *a, **k: _FakeResponse(status_error=no_detail_error),
+    )
+    assert streamlit_app.query_research_assistant("hi") is None
+    assert errors == ["Error connecting to API: 503 Service Unavailable"]
 
 
 @pytest.mark.error
@@ -171,9 +256,50 @@ def test_build_message_history_formats_roles():
 def test_build_message_history_handles_empty_and_partial_messages():
     """边界：空列表返回空串；缺失 role/content 使用默认值并强制转字符串。"""
     assert streamlit_app.build_message_history([]) == ""
+    assert streamlit_app.build_message_history([], max_chars=10) == ""
     assert streamlit_app.build_message_history(
         [{}, {"content": "hi"}, {"role": "assistant", "content": 42}]
     ) == "User:\n\nUser:\nhi\nAssistant:\n42"
+
+
+@pytest.mark.positive
+@pytest.mark.core_path("ui_chat")
+def test_build_message_history_keeps_full_history_within_budget():
+    """正向：历史总长度未超过 max_chars 时完整保留所有消息。"""
+    messages = [
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "q2"},
+    ]
+    expected = "User:\nq1\nAssistant:\na1\nUser:\nq2"
+    assert streamlit_app.build_message_history(messages, max_chars=len(expected)) == expected
+
+
+@pytest.mark.boundary
+@pytest.mark.core_path("ui_chat")
+def test_build_message_history_trims_oldest_messages_to_budget():
+    """边界：超出 max_chars 时从最旧消息开始丢弃，保留最近的连续历史。"""
+    messages = [
+        {"role": "user", "content": "old question"},
+        {"role": "assistant", "content": "old answer"},
+        {"role": "assistant", "content": "recent answer"},
+        {"role": "user", "content": "latest"},
+    ]
+    recent = "Assistant:\nrecent answer\nUser:\nlatest"
+    result = streamlit_app.build_message_history(messages, max_chars=len(recent))
+    assert result == recent
+    assert result.endswith("User:\nlatest")
+
+
+@pytest.mark.boundary
+def test_build_message_history_keeps_latest_message_when_over_budget():
+    """边界：最新一条消息本身超过 max_chars 时原样返回，避免发送空 prompt。"""
+    latest = "User:\n" + "x" * 100
+    messages = [
+        {"role": "user", "content": "old"},
+        {"role": "user", "content": "x" * 100},
+    ]
+    assert streamlit_app.build_message_history(messages, max_chars=10) == latest
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +365,7 @@ def test_error_detail_joins_validation_messages(agent_responses):
 def test_error_detail_falls_back_for_unknown_shapes():
     """边界：未知/空/非字符串非列表 detail 使用兜底提示。"""
     fallback = "The research assistant returned an unexpected response."
+    assert streamlit_app.error_detail(["not", "a", "dict"]) == fallback
     assert streamlit_app.error_detail({}) == fallback
     assert streamlit_app.error_detail({"detail": ""}) == fallback
     assert streamlit_app.error_detail({"detail": 123}) == fallback

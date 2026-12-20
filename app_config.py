@@ -57,6 +57,7 @@ def get_env_bool(name: str, default: bool) -> bool:
     其他取值统一抛出 :class:`ConfigurationError`，避免拼写错误被静默当作 False。
     """
     raw = get_env_str(name, "true" if default else "false").lower()
+    # 统一接受常见布尔写法；无法识别时抛错，避免拼写错误被静默当作 False。
     if raw in {"1", "true", "yes", "on"}:
         return True
     if raw in {"0", "false", "no", "off"}:
@@ -92,6 +93,7 @@ def get_env_int(
         ConfigurationError: 解析失败或取值超出允许范围。
     """
     raw = os.getenv(name)
+    # 未设置或仅空白时直接回退默认值；否则解析整数并校验上下界。
     value = default if raw is None or not raw.strip() else int(_parse_number(name, raw.strip(), int))
     if minimum is not None and value < minimum:
         raise ConfigurationError(
@@ -120,6 +122,7 @@ def get_env_float(
     """
     raw = os.getenv(name)
     value = default if raw is None or not raw.strip() else float(_parse_number(name, raw.strip(), float))
+    # 拒绝 NaN/Infinity 等非有限浮点数，避免超时/范围计算失真。
     if not math.isfinite(value):
         raise ConfigurationError(
             f"Environment variable '{name}' must be a finite number, got: {raw!r}."

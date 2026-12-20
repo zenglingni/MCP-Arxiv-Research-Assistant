@@ -19,6 +19,7 @@ class UISession:
     """测试辅助类：管理 FakeStreamlit 实例并在每次 reset 时注入 streamlit_app.st。"""
 
     def __init__(self, monkeypatch) -> None:
+        """注入 FakeStreamlit 到 streamlit_app.st，便于后续测试驱动 main。"""
         self._monkeypatch = monkeypatch
         self.fake = FakeStreamlit()
         monkeypatch.setattr(streamlit_app, "st", self.fake)
@@ -195,6 +196,7 @@ def test_main_first_turn_sends_raw_prompt_and_renders_answer(ui, monkeypatch):
     captured: list[str] = []
 
     def fake_query(prompt):
+        """记录首轮发送的 prompt 并返回固定 AI 回复。"""
         captured.append(prompt)
         return {"messages": [{"ai": "Transformer answer"}]}
 
@@ -236,6 +238,7 @@ def test_main_follow_up_turn_sends_flattened_history(ui, monkeypatch):
     captured: list[str] = []
 
     def fake_query(prompt):
+        """记录多轮展平后的 prompt 并返回新的 AI 回复。"""
         captured.append(prompt)
         return {"messages": [{"ai": "a2"}]}
 
@@ -249,6 +252,42 @@ def test_main_follow_up_turn_sends_flattened_history(ui, monkeypatch):
         "role": "assistant",
         "content": "a2",
     }
+
+
+@pytest.mark.boundary
+@pytest.mark.core_path("ui_chat")
+def test_main_follow_up_trims_old_history_to_budget(ui, monkeypatch):
+    """边界：多轮历史超过前端预算时丢弃较早消息，仅发送最近上下文。"""
+    fake = ui.reset(
+        {
+            "chats": {
+                1: {
+                    "title": "Chat A",
+                    "messages": [
+                        {"role": "assistant", "content": "x" * 100},
+                        {"role": "assistant", "content": "recent"},
+                    ],
+                }
+            },
+            "active_chat_id": 1,
+            "next_chat_id": 2,
+        }
+    )
+    monkeypatch.setattr(streamlit_app, "MAX_HISTORY_CHARS", 40)
+    captured: list[str] = []
+
+    def fake_query(prompt):
+        """记录裁剪后的历史 prompt 并返回新的 AI 回复。"""
+        captured.append(prompt)
+        return {"messages": [{"ai": "a2"}]}
+
+    monkeypatch.setattr(streamlit_app, "query_research_assistant", fake_query)
+    fake.chat_input_value = "q2"
+
+    streamlit_app.main()
+
+    assert captured == ["Assistant:\nrecent\nUser:\nq2"]
+    assert len(captured[0]) <= 40
 
 
 @pytest.mark.boundary

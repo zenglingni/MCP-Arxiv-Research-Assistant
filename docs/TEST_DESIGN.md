@@ -32,9 +32,9 @@ FastAPI Client (client_server.py, 8080)
 | 模块 | 核心职责 | 关键边界/风险点 |
 | --- | --- | --- |
 | `app_config.py` | 环境变量解析与范围校验 | 空白回退、非有限浮点、越界值快速失败 |
-| `arxiv_server.py` | 检索 arXiv 论文并格式化输出 | 查询词长度、结果数上限、网络超时/重试（`ARXIV_REQUEST_TIMEOUT`/`ARXIV_NUM_RETRIES`）、网络异常、空结果 |
+| `arxiv_server.py` | 检索 arXiv 论文并格式化输出（含真实 `Abs Url`/`PDF Url`） | 查询词长度、结果数上限、网络超时/重试（`ARXIV_REQUEST_TIMEOUT`/`ARXIV_NUM_RETRIES`）、网络异常、空结果、缺失链接降级 |
 | `docling_server.py` | PDF 转换 Markdown、token 预览截断 | SSRF 防护、chunk_size 范围、docling 可选依赖、OCR 开关（`DOCLING_ENABLE_OCR`）、空文本、`.env` 加载与 `HF_ENDPOINT` 首次模型下载 |
-| `client_server.py` | 协调 Agent 与 MCP、对外暴露 API | prompt 校验、缺失配置、整体执行超时（`RESEARCH_TIMEOUT`）、异常映射与脱敏、消息序列化 |
+| `client_server.py` | 协调 Agent 与 MCP、对外暴露 API | prompt 校验、缺失配置、整体执行超时（`RESEARCH_TIMEOUT`）、异常映射与脱敏、消息序列化、`AGENT_SYSTEM_PROMPT` 防链接编造约束 |
 | `streamlit_app.py` | 多会话聊天 UI | 会话状态恢复、前端读超时（`RESEARCH_API_TIMEOUT`）与错误响应、空 AI 回复、多轮历史 |
 
 ## 3. 测试目标与质量指标
@@ -112,9 +112,9 @@ FastAPI Client (client_server.py, 8080)
 │   │   ├── factories.py                  # 统一 Mock 数据与测试替身工厂
 │   │   ├── fake_streamlit.py             # 轻量 Streamlit 运行时替身
 │   │   └── data/*.json                   # 样例数据（arXiv 结果、文章、文档、Agent 响应）
-│   ├── unit/                             # 230 个单元测试
-│   ├── integration/                      # 22 个集成测试
-│   ├── e2e/                              # 4 个端到端测试（AppTest 全链路）
+│   ├── unit/                             # 237 个单元测试
+│   ├── integration/                      # 23 个集成测试
+│   ├── e2e/                              # 5 个端到端测试（AppTest 全链路）
 │   ├── security/                         # 18 个安全测试
 │   └── performance/                      # 7 个性能测试
 ├── .githooks/pre-commit, pre-push        # 提交/推送前全量测试钩子
@@ -128,7 +128,7 @@ FastAPI Client (client_server.py, 8080)
 | `arxiv_search` | `tests/unit/test_arxiv_server.py::test_get_articles_formats_multiple_articles`；`test_build_arxiv_client_injects_timeout_and_retries`；`tests/integration/test_mcp_protocol.py::test_arxiv_mcp_call_tool_returns_formatted_articles` | `test_get_articles_returns_friendly_message_when_empty`；`test_arxiv_client_env_overrides_are_loaded`；`test_validate_search_arguments_accepts_boundaries` | `test_get_articles_wraps_upstream_failures`；`test_arxiv_client_rejects_invalid_env`；`test_validate_search_arguments_rejects_invalid` |
 | `docling_extract` | `tests/unit/test_docling_server.py::test_get_article_content_str_converts_to_markdown`；`test_docling_mcp_extract_returns_markdown` | `test_first_lines_empty_text_returns_empty`；`test_first_lines_exact_chunk_size_boundary` | `test_validate_article_url_blocks_ssrf_targets`；`test_get_article_preview_tool_validates_chunk_size_before_conversion` |
 | `client_research` | `tests/unit/test_client_server.py::test_research_endpoint_returns_agent_messages`；`tests/integration/test_client_api.py::test_research_end_to_end_within_app` | `test_research_endpoint_accepts_max_length_prompt`；`test_research_serializes_multimodal_message_content` | `test_research_endpoint_maps_configuration_error_to_503`；`test_process_prompt_times_out_when_agent_hangs`；`test_research_endpoint_hides_internal_error_details` |
-| `ui_chat` | `tests/unit/test_streamlit_main.py::test_main_first_turn_sends_raw_prompt_and_renders_answer`；`tests/e2e/test_streamlit_chat_e2e.py::test_chat_turn_end_to_end` | `test_main_follow_up_turn_sends_flattened_history`；`test_main_recovers_from_corrupted_active_chat_id` | `test_main_shows_detail_when_assistant_fails`；`test_backend_failure_shows_error_without_leaking_details` |
+| `ui_chat` | `tests/unit/test_streamlit_main.py::test_main_first_turn_sends_raw_prompt_and_renders_answer`；`tests/e2e/test_streamlit_chat_e2e.py::test_chat_turn_end_to_end` | `test_main_follow_up_turn_sends_flattened_history`；`test_main_follow_up_trims_old_history_to_budget`；`test_long_history_follow_up_no_longer_returns_422`；`test_main_recovers_from_corrupted_active_chat_id` | `test_main_shows_detail_when_assistant_fails`；`test_query_research_assistant_surfaces_http_error_string_detail`；`test_backend_failure_shows_error_without_leaking_details` |
 
 ## 7. 测试环境与依赖隔离
 
@@ -217,6 +217,7 @@ FastAPI Client (client_server.py, 8080)
 | SSRF 变体绕过 | 校验协议白名单、凭证、localhost/子域/尾点、私网/回环/链路本地/保留地址、IPv4 映射 IPv6、十进制/十六进制/短格式混淆 IP；支持显式主机白名单 |
 | 性能阈值抖动 | 阈值宽松且覆盖并发/大文本防退化场景，不追求微基准精确值 |
 | 密钥进入镜像/仓库 | Dockerfile 不 COPY `.env`，compose 运行时 `env_file` 注入，`.gitignore` 忽略 `.env`，安全测试静态校验 |
+| Docker 部署依赖漂移与重复下载（DocLing） | `Dockerfile.docling` 基于 Python 3.10 显式固定与 `mcp==1.4.1` 兼容的 `pydantic==2.10.5` / `pydantic-core==2.27.2` / `pydantic-settings==2.7.1` / `python-dotenv==1.0.1`（避免 `pydantic 2.12+` 移除 `eval_type_backport` 导致 DocLing 容器启动即崩溃），并固定 `numpy==1.26.4` / `opencv-python-headless==4.11.0.86` 避免 pip 反复回溯下载大体积 wheel；`docker-compose.yml` 透传 `HF_ENDPOINT`/`HF_HOME`/`DOCLING_ENABLE_OCR`/`DOCLING_ALLOWED_HOSTS` 并挂载 `${HOME}/.cache/huggingface:/root/.cache/huggingface` 复用宿主机约 505 MB 模型缓存；README 补充 Docker daemon 启动与相关排错说明。静态安全基线测试验证 Dockerfile 不烘焙 `.env`、compose 通过 `env_file` 运行时注入密钥 |
 
 ## 13. 维护指南：新增测试
 

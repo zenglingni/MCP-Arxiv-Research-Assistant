@@ -92,7 +92,8 @@ result = await process_prompt(
     "question",
     model=object(),
     mcp_client_factory=lambda: FakeMCPClient(tools=["search_arxiv"]),
-    agent_factory=lambda model, tools: agent,
+    # process_prompt 会额外传入 state_modifier=AGENT_SYSTEM_PROMPT，替身需接收 **kwargs
+    agent_factory=lambda model, tools, **kwargs: agent,
 )
 ```
 

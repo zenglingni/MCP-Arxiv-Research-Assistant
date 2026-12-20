@@ -24,10 +24,13 @@ from pathlib import Path
 from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+# 默认输入/输出路径：均由 scripts/run_tests.sh 统一生成到 reports/ 目录，
+# 门禁清单 tests/quality_gate_manifest.json 为阈值与核心路径的唯一配置源。
 DEFAULT_RESULTS = ROOT_DIR / "reports" / "test_results.json"
 DEFAULT_COVERAGE = ROOT_DIR / "reports" / "coverage.json"
 DEFAULT_MANIFEST = ROOT_DIR / "tests" / "quality_gate_manifest.json"
 DEFAULT_OUTPUT = ROOT_DIR / "reports" / "quality_gate.json"
+# 分层与场景枚举与 tests/conftest.py 的标记强校验保持一致。
 LAYERS = ("unit", "integration", "e2e", "security", "performance")
 SCENARIOS = ("positive", "boundary", "error")
 
@@ -56,6 +59,7 @@ def _count_by_marker(
     }
     for test in tests:
         outcome = test.get("outcome", "unknown")
+        # 一个用例可同时属于多个标记，因此分别累加每个命中的分层/场景。
         for name in test.get(field, []):
             if name not in stats:
                 continue
@@ -111,6 +115,8 @@ def evaluate_gate(
         failures.append(f"分支覆盖率 {branch_coverage:.2f}% 低于门槛 {branch_min:.2f}%。")
 
     # ---- 3. 核心业务路径场景覆盖 ----
+    # 对清单中的每条核心路径，检查 required_scenarios 中每个场景
+    # 至少有 min_tests 个“通过”的用例；未通过/跳过的用例不计入覆盖。
     tests: list[dict[str, Any]] = results.get("tests", [])
     min_tests = int(manifest.get("min_tests_per_core_scenario", 1))
     core_path_report: dict[str, Any] = {}
@@ -243,12 +249,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     report = evaluate_gate(results, coverage, manifest)
+    # 确保输出目录存在（例如首次在干净环境直接运行门禁脚本时）。
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     _print_summary(report)
     print(f"门禁报告已写入: {args.output}")
+    # 退出码 0 表示通过，1 表示门禁不通过；输入文件错误时上面已返回 2。
     return 0 if report["passed"] else 1
 
 

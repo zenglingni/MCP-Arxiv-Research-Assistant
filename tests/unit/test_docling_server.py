@@ -199,19 +199,30 @@ def test_get_document_converter_is_lazy_and_cached(monkeypatch, clear_docling_ca
     pipeline_options_seen: list[object] = []
 
     class FakePipelineOptions:
+        """伪 DocLing pipeline 选项，默认开启 OCR 以验证会被关闭。"""
+
         def __init__(self) -> None:
+            """初始化默认开启 OCR 的选项对象。"""
             self.do_ocr = True
 
     class FakePdfFormatOption:
+        """伪 PDF 格式选项：记录传入的 pipeline 选项。"""
+
         def __init__(self, pipeline_options) -> None:
+            """保存 pipeline_options 并记录供断言。"""
             self.pipeline_options = pipeline_options
             pipeline_options_seen.append(pipeline_options)
 
     class FakeInputFormat:
+        """伪输入格式枚举，提供 PDF 常量。"""
+
         PDF = "pdf"
 
     class FakeDocumentConverter:
+        """伪文档转换器：记录实例化顺序与格式选项。"""
+
         def __init__(self, format_options=None) -> None:
+            """保存格式选项并记录实例化次数。"""
             self.format_options = format_options
             created.append(self)
 
@@ -248,19 +259,30 @@ def test_get_document_converter_enables_ocr_from_env(monkeypatch, clear_docling_
     seen: list[object] = []
 
     class FakePipelineOptions:
+        """伪 pipeline 选项，默认关闭 OCR 以验证可被环境变量开启。"""
+
         def __init__(self) -> None:
+            """初始化默认关闭 OCR 的选项对象。"""
             self.do_ocr = False
 
     class FakePdfFormatOption:
+        """伪 PDF 格式选项：记录传入的 pipeline 选项。"""
+
         def __init__(self, pipeline_options) -> None:
+            """保存 pipeline_options 并记录供断言。"""
             self.pipeline_options = pipeline_options
             seen.append(pipeline_options)
 
     class FakeInputFormat:
+        """伪输入格式枚举，提供 PDF 常量。"""
+
         PDF = "pdf"
 
     class FakeDocumentConverter:
+        """伪文档转换器：接收格式选项供断言使用。"""
+
         def __init__(self, format_options=None) -> None:
+            """保存传入的格式选项。"""
             self.format_options = format_options
 
     fake_converter = types.ModuleType("docling.document_converter")
@@ -297,7 +319,10 @@ def test_get_article_content_str_converts_to_markdown(
     captured: dict = {}
 
     class FakeConverter:
+        """伪转换器：返回导出固定 Markdown 的草稿对象。"""
+
         def convert(self, url):
+            """记录请求 URL 并返回带 export_to_markdown 的结果对象。"""
             captured["url"] = url
             return SimpleNamespace(
                 document=SimpleNamespace(
@@ -318,7 +343,10 @@ def test_get_article_content_str_handles_missing_document(monkeypatch):
     """边界：converter 结果缺少 document 时返回空字符串。"""
 
     class FakeConverter:
+        """伪转换器：返回 document 为 None 的结果以验证空值兜底。"""
+
         def convert(self, url):
+            """直接返回缺少 document 的结果对象。"""
             return SimpleNamespace(document=None)
 
     monkeypatch.setattr(docling_server, "get_document_converter", lambda: FakeConverter())
@@ -330,10 +358,14 @@ def test_get_article_content_str_handles_none_and_non_str_markdown(monkeypatch):
     """边界：导出结果非字符串时进行归一化（None→空串，其他转 str）。"""
 
     class FakeConverter:
+        """伪转换器：按构造参数返回任意 markdown 值以验证类型归一化。"""
+
         def __init__(self, markdown):
+            """保存待返回的 markdown 值。"""
             self.markdown = markdown
 
         def convert(self, url):
+            """返回使用预设值的文档结果对象。"""
             return SimpleNamespace(
                 document=SimpleNamespace(export_to_markdown=lambda: self.markdown)
             )
@@ -359,7 +391,10 @@ def test_get_article_content_str_wraps_conversion_errors(monkeypatch):
     """异常：converter 抛错时包装为带上下文的 RuntimeError。"""
 
     class BrokenConverter:
+        """伪转换器：调用时抛出 OSError 模拟下载失败。"""
+
         def convert(self, url):
+            """固定抛出下载异常以验证错误包装。"""
             raise OSError("pdf download failed")
 
     monkeypatch.setattr(
@@ -378,6 +413,7 @@ def test_get_article_content_str_validates_url_before_conversion(monkeypatch):
     called = {"converter": False}
 
     def fake_get_converter():
+        """标记 converter 是否被加载，用于验证 URL 校验先于转换器初始化。"""
         called["converter"] = True
         return SimpleNamespace()
 
@@ -397,6 +433,7 @@ def test_get_encoder_uses_cached_tiktoken_model(monkeypatch, clear_docling_cache
     sentinel = SimpleNamespace(name="encoder")
 
     def fake_encoding_for_model(model_name: str):
+        """记录请求的模型名并返回哨兵编码器以验证缓存复用。"""
         calls.append(model_name)
         return sentinel
 
@@ -459,6 +496,7 @@ def test_first_lines_empty_text_returns_empty(monkeypatch, text):
     called = {"encoder": False}
 
     def fake_encoder():
+        """若被调用则标记，用于验证空文本在加载编码器前直接返回。"""
         called["encoder"] = True
         return CharEncoder()
 
@@ -489,6 +527,7 @@ def test_first_lines_rejects_invalid_chunk_size(monkeypatch):
     called = {"encoder": False}
 
     def fake_encoder():
+        """若被调用则标记，用于验证非法 chunk_size 在加载编码器前失败。"""
         called["encoder"] = True
         return CharEncoder()
 
@@ -508,6 +547,7 @@ async def test_get_article_content_tool_returns_trimmed_markdown(monkeypatch):
     seen: list[str] = []
 
     def fake_content(url):
+        """记录请求 URL 并返回带首尾空白的 Markdown。"""
         seen.append(url)
         return "  # Title\n\nBody  "
 
@@ -523,6 +563,7 @@ async def test_get_article_content_tool_propagates_errors(monkeypatch):
     """异常：底层校验/转换错误应透传给调用方。"""
 
     def broken(url):
+        """模拟 URL 校验失败，验证错误原样透传。"""
         raise ValueError("`article_url` must not target localhost.")
 
     monkeypatch.setattr(docling_server, "get_article_content_str", broken)
@@ -536,6 +577,7 @@ async def test_get_article_preview_tool_returns_truncated_preview(monkeypatch):
     """正向：get_article_preview 工具先转换再截取并去除空白。"""
 
     def fake_content(url):
+        """返回带首尾空白的样例文本供预览截断测试。"""
         return "   " + "x" * 50 + "   "
 
     monkeypatch.setattr(docling_server, "get_article_content_str", fake_content)
@@ -554,9 +596,11 @@ async def test_get_article_preview_tool_uses_default_chunk_size(monkeypatch):
     captured: dict = {}
 
     def fake_content(url):
+        """返回带空白的短文本供默认分片大小测试。"""
         return "  content  "
 
     def fake_first_lines(text, chunk_size):
+        """记录分片参数并原样返回文本。"""
         captured["text"] = text
         captured["chunk_size"] = chunk_size
         return text
@@ -577,6 +621,7 @@ async def test_get_article_preview_tool_validates_chunk_size_before_conversion(
     called = {"content": False}
 
     def fake_content(url):
+        """若被调用则标记，用于验证 chunk_size 校验先于内容转换。"""
         called["content"] = True
         return "text"
 

@@ -24,9 +24,11 @@ class FakeLink:
     """模拟 ``arxiv.Result.Link``：``str(link)`` 返回 href。"""
 
     def __init__(self, href: str) -> None:
+        """保存链接地址，供 ``str(link)`` 还原真实 URL。"""
         self.href = href
 
     def __str__(self) -> str:
+        """返回链接字符串（与真实 arxiv Link 行为一致）。"""
         return self.href
 
 
@@ -79,6 +81,7 @@ class CharEncoder:
     """
 
     def encode(self, text: str) -> list[str]:
+        """把文本拆成单字符列表，使 token 数等于字符数。"""
         return list(text)
 
 
@@ -86,10 +89,12 @@ class FakeMCPClient:
     """模拟轻量 MCP 客户端：暴露异步 ``get_tools()``。"""
 
     def __init__(self, tools: list[Any] | None = None) -> None:
+        """初始化工具列表并记录调用次数。"""
         self.tools = list(tools or [])
         self.get_tools_calls = 0
 
     async def get_tools(self) -> list[Any]:
+        """异步返回工具列表，同时递增调用计数供断言验证。"""
         self.get_tools_calls += 1
         return self.tools
 
@@ -103,16 +108,19 @@ class FakeContextMCPClient:
     """
 
     def __init__(self, tools: list[Any] | None = None) -> None:
+        """初始化工具列表与进入/退出上下文计数。"""
         self.tools = list(tools or [])
         self.get_tools_calls = 0
         self.entered = 0
         self.exited = 0
 
     async def __aenter__(self) -> "FakeContextMCPClient":
+        """进入 MCP 会话并标记会话已激活。"""
         self.entered += 1
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        """退出 MCP 会话并标记会话已关闭。"""
         self.exited += 1
 
     def get_tools(self) -> list[Any]:
@@ -127,10 +135,12 @@ class FakeAgent:
     """模拟 LangGraph Agent：记录 ``ainvoke`` 参数并返回预设响应。"""
 
     def __init__(self, response: Any) -> None:
+        """保存预设响应（可为异常对象，用于模拟 Agent 执行失败）。"""
         self.response = response
         self.calls: list[tuple[dict[str, Any], bool]] = []
 
     async def ainvoke(self, payload: dict[str, Any], debug: bool = False) -> Any:
+        """记录调用参数；若预设值为异常则抛出，否则返回预设响应。"""
         self.calls.append((payload, debug))
         if isinstance(self.response, Exception):
             raise self.response
@@ -141,5 +151,6 @@ class FakeChatModel:
     """不发起真实请求的 LLM 占位模型，记录初始化参数。"""
 
     def __init__(self, **kwargs: Any) -> None:
+        """保存构造参数并推导模型名称，供测试断言 DeepSeek 配置传递。"""
         self.kwargs = kwargs
         self.name = kwargs.get("model", "fake-model")

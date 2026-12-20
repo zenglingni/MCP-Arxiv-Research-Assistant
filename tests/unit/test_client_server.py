@@ -57,7 +57,9 @@ def test_research_request_accepts_max_length():
 
 @pytest.mark.error
 @pytest.mark.core_path("client_research")
-@pytest.mark.parametrize("bad_prompt", ["", "   ", "\n\t ", "x" * 8001])
+@pytest.mark.parametrize(
+    "bad_prompt", ["", "   ", "\n\t ", "x" * (client_server.MAX_PROMPT_LENGTH + 1)]
+)
 def test_research_request_rejects_blank_or_too_long(bad_prompt):
     """异常：空白或超长 prompt 触发 Pydantic 校验错误。"""
     with pytest.raises(ValidationError):
@@ -162,7 +164,10 @@ def test_build_mcp_client_uses_server_urls(monkeypatch):
     captured: dict = {}
 
     class FakeMultiServerMCPClient:
+        """伪 MCP 客户端：仅记录初始化时传入的服务连接配置。"""
+
         def __init__(self, connections):
+            """保存 connections 供断言验证。"""
             captured["connections"] = connections
 
     monkeypatch.setattr(
@@ -255,9 +260,11 @@ async def test_process_prompt_runs_agent_with_injected_factories(agent_responses
     )
     captured: dict = {}
 
-    def fake_agent_factory(model, tools):
+    def fake_agent_factory(model, tools, **kwargs):
+        """记录注入的模型/工具/系统提示词并返回伪 Agent。"""
         captured["model"] = model
         captured["tools"] = tools
+        captured["state_modifier"] = kwargs.get("state_modifier")
         return agent
 
     sentinel_model = object()
@@ -270,6 +277,9 @@ async def test_process_prompt_runs_agent_with_injected_factories(agent_responses
 
     assert captured["model"] is sentinel_model
     assert captured["tools"] == ["search_arxiv", "extract_article_content"]
+    assert captured["state_modifier"] == client_server.AGENT_SYSTEM_PROMPT
+    assert "search_arxiv" in captured["state_modifier"]
+    assert "2507.xxxxx" in captured["state_modifier"]
     assert fake_client.get_tools_calls == 1
     assert agent.calls == [
         (
@@ -303,7 +313,8 @@ async def test_process_prompt_uses_async_context_mcp_client(agent_responses):
     )
     captured: dict = {}
 
-    def fake_agent_factory(model, tools):
+    def fake_agent_factory(model, tools, **kwargs):
+        """记录工具列表并返回伪 Agent。"""
         captured["tools"] = tools
         return agent
 
@@ -351,9 +362,11 @@ async def test_process_prompt_uses_default_factories(monkeypatch, agent_response
         lambda: captured.setdefault("client", fake_client),
     )
 
-    def fake_create_react_agent(model, tools):
+    def fake_create_react_agent(model, tools, **kwargs):
+        """替换生产 Agent 工厂，记录参数并返回伪 Agent。"""
         captured["agent_model"] = model
         captured["agent_tools"] = tools
+        captured["state_modifier"] = kwargs.get("state_modifier")
         return agent
 
     monkeypatch.setattr(client_server, "create_react_agent", fake_create_react_agent)
@@ -362,6 +375,7 @@ async def test_process_prompt_uses_default_factories(monkeypatch, agent_response
     assert isinstance(captured["model"], FakeChatModel)
     assert captured["client"] is fake_client
     assert captured["agent_tools"] == []
+    assert captured["state_modifier"] == client_server.AGENT_SYSTEM_PROMPT
     assert result["messages"][-1]["ai"].startswith("Here is a summary")
 
 
@@ -377,7 +391,7 @@ async def test_process_prompt_accepts_max_length_prompt(agent_responses):
         prompt,
         model=object(),
         mcp_client_factory=lambda: fake_client,
-        agent_factory=lambda model, tools: agent,
+        agent_factory=lambda model, tools, **kwargs: agent,
     )
     assert result == {"messages": []}
     assert agent.calls[0][0]["messages"][0]["content"] == prompt
@@ -392,19 +406,23 @@ async def test_process_prompt_handles_missing_messages_key():
         "hello",
         model=object(),
         mcp_client_factory=lambda: fake_client,
-        agent_factory=lambda model, tools: agent,
+        agent_factory=lambda model, tools, **kwargs: agent,
     )
     assert result == {"messages": []}
 
 
 @pytest.mark.error
 @pytest.mark.core_path("client_research")
-@pytest.mark.parametrize("bad_prompt", ["", "   ", None, 123, "x" * 8001])
+@pytest.mark.parametrize(
+    "bad_prompt",
+    ["", "   ", None, 123, "x" * (client_server.MAX_PROMPT_LENGTH + 1)],
+)
 async def test_process_prompt_rejects_invalid_prompt_before_factories(bad_prompt):
     """异常：非法 prompt 在创建 MCP 客户端/模型前即被拒绝。"""
     called = {"factory": False}
 
     def fake_client_factory():
+        """若被调用则标记，用于验证 prompt 校验发生在创建客户端前。"""
         called["factory"] = True
         return FakeMCPClient()
 
@@ -413,7 +431,7 @@ async def test_process_prompt_rejects_invalid_prompt_before_factories(bad_prompt
             bad_prompt,
             model=object(),
             mcp_client_factory=fake_client_factory,
-            agent_factory=lambda model, tools: FakeAgent({}),
+            agent_factory=lambda model, tools, **kwargs: FakeAgent({}),
         )
     assert called["factory"] is False
 
@@ -427,7 +445,7 @@ async def test_process_prompt_propagates_agent_failures():
             "hello",
             model=object(),
             mcp_client_factory=lambda: FakeMCPClient(),
-            agent_factory=lambda model, tools: agent,
+            agent_factory=lambda model, tools, **kwargs: agent,
         )
 
 
@@ -444,7 +462,10 @@ async def test_process_prompt_times_out_when_agent_hangs(monkeypatch):
     monkeypatch.setattr(client_server, "RESEARCH_TIMEOUT", 0.05)
 
     class SlowAgent:
+        """模拟长时间无响应的 Agent 替身，用于触发超时保护。"""
+
         async def ainvoke(self, payload, debug=False):
+            """休眠超过超时阈值，模拟上游缓慢响应。"""
             # 模拟 LLM 或 MCP 工具调用长时间无响应。
             await asyncio.sleep(1)
             return {"messages": []}
@@ -454,7 +475,7 @@ async def test_process_prompt_times_out_when_agent_hangs(monkeypatch):
             "hello",
             model=object(),
             mcp_client_factory=lambda: FakeMCPClient(),
-            agent_factory=lambda model, tools: SlowAgent(),
+            agent_factory=lambda model, tools, **kwargs: SlowAgent(),
         )
 
 
@@ -476,6 +497,7 @@ def test_research_endpoint_returns_agent_messages(api_client, monkeypatch):
     received: list[str] = []
 
     async def fake_process_prompt(prompt):
+        """记录收到的 prompt 并返回固定 AI 消息。"""
         received.append(prompt)
         return {"messages": [{"ai": "answer"}]}
 
@@ -492,6 +514,7 @@ def test_research_endpoint_accepts_max_length_prompt(api_client, monkeypatch):
     """边界：最大长度 prompt 可通过接口校验。"""
 
     async def fake_process_prompt(prompt):
+        """返回包含 prompt 长度的消息，用于验证边界输入。"""
         return {"messages": [{"ai": str(len(prompt))}]}
 
     monkeypatch.setattr(client_server, "process_prompt", fake_process_prompt)
@@ -499,7 +522,9 @@ def test_research_endpoint_accepts_max_length_prompt(api_client, monkeypatch):
         "/research", json={"prompt": "x" * client_server.MAX_PROMPT_LENGTH}
     )
     assert response.status_code == 200
-    assert response.json() == {"messages": [{"ai": "8000"}]}
+    assert response.json() == {
+        "messages": [{"ai": str(client_server.MAX_PROMPT_LENGTH)}]
+    }
 
 
 @pytest.mark.error
@@ -509,7 +534,7 @@ def test_research_endpoint_accepts_max_length_prompt(api_client, monkeypatch):
     [
         {"prompt": ""},
         {"prompt": "   "},
-        {"prompt": "x" * 8001},
+        {"prompt": "x" * (client_server.MAX_PROMPT_LENGTH + 1)},
         {"prompt": 123},
         {},
     ],
@@ -526,6 +551,7 @@ def test_research_endpoint_maps_value_error_to_422(api_client, monkeypatch):
     """异常：业务层 ValueError 映射为 422 并返回错误原因。"""
 
     async def failing(prompt):
+        """模拟业务层 ValueError，用于验证 422 映射。"""
         raise ValueError("`prompt` must not be blank.")
 
     monkeypatch.setattr(client_server, "process_prompt", failing)
@@ -542,6 +568,7 @@ def test_research_endpoint_maps_configuration_error_to_503(
     """异常：配置缺失映射为 503，且响应不泄漏密钥值。"""
 
     async def failing(prompt):
+        """模拟配置缺失错误，用于验证 503 映射。"""
         raise ConfigurationError("Missing required environment variables: API_KEY")
 
     monkeypatch.setattr(client_server, "process_prompt", failing)
@@ -557,6 +584,7 @@ def test_research_endpoint_preserves_http_exceptions(api_client, monkeypatch):
     """异常：业务层主动抛出的 HTTPException 原样透传。"""
 
     async def failing(prompt):
+        """模拟主动抛出的 HTTPException，验证异常原样透传。"""
         raise HTTPException(status_code=418, detail="teapot")
 
     monkeypatch.setattr(client_server, "process_prompt", failing)
@@ -571,6 +599,7 @@ def test_research_endpoint_hides_internal_error_details(api_client, monkeypatch)
     """异常（安全）：未预期异常映射为 502 且不泄漏堆栈/上游细节。"""
 
     async def failing(prompt):
+        """模拟包含敏感信息的内部异常，验证 502 脱敏。"""
         raise RuntimeError(
             "sk-super-secret internal failure at /opt/app/client_server.py"
         )
@@ -637,6 +666,7 @@ def test_research_endpoint_returns_valid_json_shape(api_client, monkeypatch):
     """正向：响应体可被标准 JSON 序列化且仅包含 messages 字段。"""
 
     async def fake_process_prompt(prompt):
+        """返回可 JSON 序列化的消息结构。"""
         return {"messages": [{"human": prompt}, {"ai": "ok"}]}
 
     monkeypatch.setattr(client_server, "process_prompt", fake_process_prompt)

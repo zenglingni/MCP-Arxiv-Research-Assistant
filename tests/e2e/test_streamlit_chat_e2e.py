@@ -27,15 +27,21 @@ class _ResponseAdapter:
     """把 ``httpx`` 响应适配为 ``requests.Response`` 所需的最小接口。"""
 
     def __init__(self, response) -> None:
+        """保存 httpx 响应对象供适配器方法复用。"""
         self._response = response
 
     def raise_for_status(self) -> None:
+        """状态码 >= 400 时抛出带 response 的 HTTPError（模拟 requests 行为）。"""
         if self._response.status_code >= 400:
-            raise requests.exceptions.HTTPError(
+            error = requests.exceptions.HTTPError(
                 f"{self._response.status_code} Error"
             )
+            # 将响应挂到异常上，供 streamlit_app 解析后端返回的可读 detail。
+            error.response = self._response
+            raise error
 
     def json(self):
+        """解析 JSON 响应体，非法 JSON 统一转为 ValueError 供 UI 捕获。"""
         try:
             return self._response.json()
         except ValueError as exc:
@@ -47,12 +53,13 @@ def _wire_full_stack(monkeypatch, project_root, *, agent):
     monkeypatch.setattr(client_server, "get_model", lambda: FakeChatModel())
     monkeypatch.setattr(client_server, "build_mcp_client", lambda: FakeMCPClient())
     monkeypatch.setattr(
-        client_server, "create_react_agent", lambda model, tools: agent
+        client_server, "create_react_agent", lambda model, tools, **kwargs: agent
     )
     test_client = TestClient(client_server.app)
     received: list[dict] = []
 
     def fake_post(url, headers=None, json=None, timeout=None):
+        """拦截 requests.post，将请求转发给 FastAPI TestClient 并记录参数。"""
         received.append({"url": url, "json": json, "timeout": timeout})
         response = test_client.post("/research", json=json)
         return _ResponseAdapter(response)
@@ -137,6 +144,34 @@ def test_multi_turn_conversation_sends_history_end_to_end(monkeypatch, project_r
 
 @pytest.mark.boundary
 @pytest.mark.core_path("ui_chat")
+def test_long_history_follow_up_no_longer_returns_422(monkeypatch, project_root):
+    """回归：首轮 AI 回复较长（历史超过旧 8000 上限）后追问仍能成功。"""
+    long_answer = "论文结果：" + "A" * 8500
+    agent = FakeAgent(
+        make_agent_response(
+            [
+                {"type": "human", "content": "question"},
+                {"type": "ai", "content": long_answer},
+            ]
+        )
+    )
+    at, received = _wire_full_stack(monkeypatch, project_root, agent=agent)
+
+    at.chat_input[0].set_value("找几篇论文").run()
+    at.chat_input[0].set_value("没有链接吗").run()
+
+    assert not at.exception
+    assert len(received) == 2
+    second_prompt = received[1]["json"]["prompt"]
+    assert len(second_prompt) > 8000
+    assert "没有链接吗" in second_prompt
+    assert len(at.error) == 0
+    messages = at.session_state["chats"][1]["messages"]
+    assert messages[-2]["content"] == "没有链接吗"
+
+
+@pytest.mark.boundary
+@pytest.mark.core_path("ui_chat")
 def test_new_chat_button_flow_end_to_end(monkeypatch, project_root):
     """边界：点击 New Chat 创建并切换到新会话，旧会话历史保持不变。"""
     agent = FakeAgent(
@@ -170,7 +205,10 @@ def test_backend_failure_shows_error_without_leaking_details(
     """异常：Agent 内部失败时界面展示脱敏错误提示，仅保留用户消息。"""
 
     class BrokenAgent:
+        """模拟执行时抛出内部异常（含敏感堆栈信息）的 Agent 替身。"""
+
         async def ainvoke(self, payload, debug=False):
+            """固定抛出异常，用于验证后端 502 脱敏与前端错误展示。"""
             raise RuntimeError("internal-secret-stack-detail")
 
     at, _ = _wire_full_stack(monkeypatch, project_root, agent=BrokenAgent())

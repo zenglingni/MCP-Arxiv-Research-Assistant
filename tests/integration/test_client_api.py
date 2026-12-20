@@ -42,19 +42,23 @@ def _patch_success_pipeline(monkeypatch, response_messages, captured=None):
     agent = FakeAgent(agent_response)
 
     def fake_get_model():
+        """返回假 DeepSeek 模型，避免集成测试读取真实密钥或访问网络。"""
         return FakeChatModel(model="fake-model")
 
     def fake_build_mcp_client():
+        """返回提供两个示例工具的假 MCP 客户端，并可记录工具调用次数。"""
         tools = ["search_arxiv", "extract_article_content"]
         if captured is not None:
             captured["mcp_client"] = FakeMCPClient(tools=tools)
             return captured["mcp_client"]
         return FakeMCPClient(tools=tools)
 
-    def fake_create_react_agent(model, tools):
+    def fake_create_react_agent(model, tools, **kwargs):
+        """捕获模型/工具/系统提示词参数并返回预设 FakeAgent。"""
         if captured is not None:
             captured["agent_model"] = model
             captured["agent_tools"] = tools
+            captured["state_modifier"] = kwargs.get("state_modifier")
         return agent
 
     monkeypatch.setattr(client_server, "get_model", fake_get_model)
@@ -84,6 +88,7 @@ def test_research_end_to_end_within_app(api_client, monkeypatch, agent_responses
     ]
     assert isinstance(captured["agent_model"], FakeChatModel)
     assert captured["agent_tools"] == ["search_arxiv", "extract_article_content"]
+    assert captured["state_modifier"] == client_server.AGENT_SYSTEM_PROMPT
     assert captured["mcp_client"].get_tools_calls == 1
     assert agent.calls[0][0]["messages"] == [{"role": "user", "content": "Find recent papers"}]
 
@@ -131,7 +136,7 @@ def test_research_returns_502_when_agent_fails(api_client, monkeypatch):
     monkeypatch.setattr(client_server, "get_model", lambda: FakeChatModel())
     monkeypatch.setattr(client_server, "build_mcp_client", lambda: FakeMCPClient())
     monkeypatch.setattr(
-        client_server, "create_react_agent", lambda model, tools: agent
+        client_server, "create_react_agent", lambda model, tools, **kwargs: agent
     )
 
     response = api_client.post("/research", json={"prompt": "hello"})

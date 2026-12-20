@@ -25,10 +25,11 @@ pytestmark = pytest.mark.unit
 @pytest.mark.positive
 @pytest.mark.core_path("arxiv_search")
 def test_article_from_arxiv_result_builds_fields(raw_arxiv_results):
-    """正向：从 arxiv 结果中提取标题、摘要、日期与 PDF 链接。"""
+    """正向：从 arxiv 结果中提取标题、摘要、日期与 Abs/PDF 链接。"""
     article = arxiv_server.Article.from_arxiv_result(raw_arxiv_results[0])
     assert article.title == "Attention Is All You Need"
     assert article.published_date == "2017-06-12"
+    assert article.abs_link == "http://arxiv.org/abs/1706.03762"
     assert article.pdf_link == "http://arxiv.org/pdf/1706.03762v5"
 
 
@@ -43,6 +44,7 @@ def test_article_from_arxiv_result_handles_missing_fields():
     assert article.summary == ""
     assert article.published_date == ""
     assert article.pdf_link is None
+    assert article.abs_link is None
 
 
 @pytest.mark.boundary
@@ -64,6 +66,7 @@ def test_article_str_formats_preview(sample_articles):
     rendered = str(sample_articles[0])
     assert "Title: Attention Is All You Need" in rendered
     assert "Date: 2017-06-12" in rendered
+    assert "Abs Url: http://arxiv.org/abs/1706.03762" in rendered
     assert "PDF Url: http://arxiv.org/pdf/1706.03762v5" in rendered
     assert "First line of the abstract." in rendered
     assert "Third line of the abstract." in rendered
@@ -79,6 +82,7 @@ def test_article_str_handles_empty_summary():
     )
     rendered = str(article)
     assert "Title: Empty" in rendered
+    assert "Abs Url: None" in rendered
     assert "PDF Url: None" in rendered
     assert rendered.endswith("[...]")
 
@@ -151,6 +155,7 @@ def test_build_arxiv_client_injects_timeout_and_retries(monkeypatch):
     captured: dict = {}
 
     def fake_get(self, url, **kwargs):
+        """记录 session.get 请求的 URL 与参数，模拟 arXiv 网络响应。"""
         # 模拟 arxiv.Client 内部通过 session.get 发起的查询请求。
         captured["url"] = url
         captured["kwargs"] = kwargs
@@ -173,12 +178,18 @@ def test_get_articles_content_filters_results_without_pdf(monkeypatch, raw_arxiv
     captured: dict = {}
 
     class FakeClient:
+        """伪 arxiv 客户端：记录 Search 对象并返回预设结果列表。"""
+
         def results(self, search):
+            """记录传入的检索对象并返回固定结果。"""
             captured["search"] = search
             return raw_arxiv_results
 
     class FakeSearch:
+        """伪 arxiv.Search：保存构造参数供断言校验。"""
+
         def __init__(self, **kwargs):
+            """保存构造参数供测试断言。"""
             captured["kwargs"] = kwargs
 
     monkeypatch.setattr(arxiv_server, "build_arxiv_client", lambda: FakeClient())
@@ -206,7 +217,10 @@ def test_get_articles_content_returns_empty_when_no_pdf_links(monkeypatch):
     )
 
     class FakeClient:
+        """伪 arxiv 客户端：始终返回缺少 PDF 链接的结果。"""
+
         def results(self, search):
+            """直接返回缺少 PDF 链接的固定结果。"""
             return [result_without_pdf]
 
     monkeypatch.setattr(arxiv_server, "build_arxiv_client", lambda: FakeClient())
@@ -224,6 +238,7 @@ def test_get_articles_content_validates_before_network(monkeypatch):
     client_called = {"count": 0}
 
     def fake_client():
+        """替换 build_arxiv_client，若被调用则计数以证明校验先于联网。"""
         client_called["count"] += 1
         return SimpleNamespace()
 
@@ -243,6 +258,7 @@ async def test_get_articles_formats_multiple_articles(monkeypatch, sample_articl
     calls = []
 
     def fake_content(query, max_results):
+        """记录调用参数并返回样例论文列表。"""
         calls.append((query, max_results))
         return sample_articles
 
@@ -295,6 +311,7 @@ async def test_get_articles_propagates_validation_error_from_worker(monkeypatch)
     """异常：线程内抛出的 ValueError（如参数校验失败）应原样透传。"""
 
     def bad_content(query, max_results):
+        """模拟校验失败的底层函数，抛出声明的 ValueError。"""
         raise ValueError("`query` must be a non-empty string.")
 
     monkeypatch.setattr(arxiv_server, "get_articles_content", bad_content)
@@ -308,6 +325,7 @@ async def test_get_articles_wraps_upstream_failures(monkeypatch):
     """异常：底层网络/解析异常被包装为带上下文的 RuntimeError。"""
 
     def broken_content(query, max_results):
+        """模拟网络异常，验证上层将其包装为 RuntimeError。"""
         raise OSError("network unreachable")
 
     monkeypatch.setattr(arxiv_server, "get_articles_content", broken_content)

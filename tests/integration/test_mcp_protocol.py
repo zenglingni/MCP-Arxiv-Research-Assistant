@@ -84,6 +84,7 @@ async def test_arxiv_mcp_call_tool_upstream_failure_raises_tool_error(monkeypatc
     """异常：底层检索失败封装为 ToolError。"""
 
     def broken(query, max_results):
+        """模拟底层 arXiv 检索失败（已包装的可读错误）。"""
         raise RuntimeError("Failed to search arXiv: timeout")
 
     monkeypatch.setattr(arxiv_server, "get_articles_content", broken)
@@ -114,7 +115,10 @@ async def test_docling_mcp_extract_returns_markdown(monkeypatch, sample_document
     """正向：通过 MCP call_tool 调用 extract_article_content 返回 Markdown。"""
 
     class FakeConverter:
+        """模拟 DocLing 转换器：校验传入 URL 并返回带首尾空白的 Markdown。"""
+
         def convert(self, url):
+            """断言传入的是真实 arXiv PDF 链接，并返回模拟转换结果。"""
             assert url == "https://arxiv.org/pdf/1706.03762.pdf"
             return SimpleNamespace(
                 document=SimpleNamespace(

@@ -153,7 +153,7 @@ def test_research_endpoint_repeated_requests_latency(monkeypatch):
     monkeypatch.setattr(client_server, "get_model", lambda: FakeChatModel())
     monkeypatch.setattr(client_server, "build_mcp_client", lambda: FakeMCPClient())
     monkeypatch.setattr(
-        client_server, "create_react_agent", lambda model, tools: agent
+        client_server, "create_react_agent", lambda model, tools, **kwargs: agent
     )
     client = TestClient(client_server.app)
 

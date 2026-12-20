@@ -10,6 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # 允许通过构建参数切换 PyPI 镜像源（默认官方源，国内可在 .env 设置 PIP_INDEX_URL）
 ARG PIP_INDEX_URL=https://pypi.org/simple
 # 版本与 requirements.txt / Dockerfile.client 保持一致，确保可复现构建。
+# pydantic 固定在 2.10.x：pydantic 2.12+ 移除了 mcp==1.4.1 依赖的 eval_type_backport。
 RUN pip install --index-url "$PIP_INDEX_URL" --no-cache-dir \
     langchain-mcp-adapters==0.0.5 \
     mcp==1.4.1 \
