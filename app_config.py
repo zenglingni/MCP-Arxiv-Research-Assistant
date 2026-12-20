@@ -48,6 +48,24 @@ def get_env_str(
     return raw.strip()
 
 
+def get_env_bool(name: str, default: bool) -> bool:
+    """读取布尔类型的环境变量。
+
+    变量未设置或为空白时回退到 ``default``。
+    可识别的真值：``1/true/yes/on``（不区分大小写）；
+    可识别的假值：``0/false/no/off``（不区分大小写）。
+    其他取值统一抛出 :class:`ConfigurationError`，避免拼写错误被静默当作 False。
+    """
+    raw = get_env_str(name, "true" if default else "false").lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigurationError(
+        f"Environment variable '{name}' must be a boolean (true/false), got: {raw!r}."
+    )
+
+
 def _parse_number(name: str, raw: str, cast: type) -> float:
     """将原始字符串转换为目标数值类型，并统一包装转换异常。"""
     try:

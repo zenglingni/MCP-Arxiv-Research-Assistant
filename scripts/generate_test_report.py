@@ -63,6 +63,7 @@ FIXED_DEFECTS = [
         "fix": "arxiv_server 注入 ARXIV_REQUEST_TIMEOUT=15s 与 ARXIV_NUM_RETRIES=1；"
         "client_server 使用 asyncio.wait_for 设置 RESEARCH_TIMEOUT=120s 并映射为脱敏 502；"
         "docling_server 启动时加载 .env 并支持 HF_ENDPOINT 镜像下载模型；"
+        "默认关闭 OCR（DOCLING_ENABLE_OCR=false）避免 EasyOCR 再从 GitHub 下载权重；"
         "补充对应单测、配置模板与 README 排错文档",
     },
     {

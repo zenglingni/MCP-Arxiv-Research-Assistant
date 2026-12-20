@@ -104,6 +104,7 @@ FastAPI Client (client_server.py, 端口 8080)
 | `RESEARCH_API_URL` | `http://localhost:8080/research` | Streamlit 访问 FastAPI 的地址 |
 | `RESEARCH_API_TIMEOUT` | `300` | Streamlit 请求超时（秒，>= 1） |
 | `DOCLING_ALLOWED_HOSTS` | 空 | DocLing SSRF 白名单（逗号分隔，如 `arxiv.org,export.arxiv.org`） |
+| `DOCLING_ENABLE_OCR` | `false` | DocLing OCR 开关；默认关闭以跳过 EasyOCR 权重的 GitHub 下载，解析扫描版 PDF 时可设为 `true` |
 | `HF_ENDPOINT` | 官方 `https://huggingface.co` | DocLing 首次解析 PDF 时下载模型的 HuggingFace 地址；国内网络可设为 `https://hf-mirror.com` |
 | `PIP_INDEX_URL` | 官方源 | Docker 构建时 PyPI 镜像源（国内可用清华源） |
 | `PYTORCH_CPU_INDEX_URL` / `PYTORCH_CPU_FIND_LINKS` | 官方 CPU 源 | DocLing 镜像构建 PyTorch CPU 轮子镜像 |
@@ -120,6 +121,7 @@ FastAPI Client (client_server.py, 端口 8080)
 | Streamlit 前端请求 | `RESEARCH_API_TIMEOUT` | 300 秒 | 前端读超时仅作为最后兜底；因其大于后端 `RESEARCH_TIMEOUT`，正常情况下会先收到后端返回的 502 错误并由界面展示 |
 
 > DocLing 首次解析 PDF 时会从 HuggingFace 下载约 505 MB 模型（`ds4sd/docling-models`，revision `v2.1.0`）并缓存到 `~/.cache/huggingface`。若当前网络无法访问 `huggingface.co`（连接可能长期停留在 `SYN_SENT`），在 `.env` 设置 `HF_ENDPOINT=https://hf-mirror.com` 并重启 `docling_server.py`；模型只需下载一次，后续转换直接命中本地缓存。
+> DocLing 默认关闭 OCR（`DOCLING_ENABLE_OCR=false`），避免首次解析时 EasyOCR 再从 GitHub 下载检测/识别模型；arXiv 等数字版 PDF 自带文本层不受影响。需要解析扫描版 PDF 时再将其设为 `true`。
 
 ---
 
@@ -396,9 +398,9 @@ make hooks
 
 ### 模块职责速查
 
-- `app_config.py`：`get_env_str/int/float`，统一空白回退、范围校验与 `ConfigurationError`，错误信息不泄漏取值；
+- `app_config.py`：`get_env_str/int/float/bool`，统一空白回退、范围/布尔校验与 `ConfigurationError`，错误信息不泄漏取值；
 - `arxiv_server.py`：`validate_search_arguments`、`build_arxiv_client`（注入 `ARXIV_REQUEST_TIMEOUT` 与 `ARXIV_NUM_RETRIES`）、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
-- `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`（首次转换下载并缓存模型）、`first_lines`、两个 MCP 工具；启动时加载 `.env`，`docling`/`tiktoken` 懒加载并缓存；
+- `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`（首次转换下载并缓存模型，默认通过 `DOCLING_ENABLE_OCR` 关闭 OCR）、`first_lines`、两个 MCP 工具；启动时加载 `.env`，`docling`/`tiktoken` 懒加载并缓存；
 - `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入与 `RESEARCH_TIMEOUT` 整体超时）与 FastAPI 路由；
 - `streamlit_app.py`：纯函数 `query_research_assistant`、`build_message_history`、`extract_ai_response`、`error_detail` 与界面 `main`。
 
@@ -413,7 +415,7 @@ make hooks
 | 本地运行脚本找不到 `python`/`streamlit` | 启动脚本会自动优先使用 `.venv`；若 `.venv` 不存在或依赖缺失，执行 `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt` |
 | Docker 构建依赖下载缓慢 | 在 `.env` 设置 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple` 等镜像变量后重建 |
 | DocLing 抓取被 SSRF 策略拦截 | 仅允许公网地址；如确需访问特定主机，通过 `DOCLING_ALLOWED_HOSTS` 显式放行 |
-| 首次解析 PDF 卡住或极慢 | DocLing 首次转换需从 HuggingFace 下载约 505 MB 模型（`ds4sd/docling-models` v2.1.0）并缓存到 `~/.cache/huggingface`；若 `huggingface.co` 不可达或解析到异常 IP（进程出现大量 `SYN_SENT`），在 `.env` 设置 `HF_ENDPOINT=https://hf-mirror.com` 后重启 `docling_server.py`，也可提前执行 `HF_ENDPOINT=https://hf-mirror.com .venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('ds4sd/docling-models', revision='v2.1.0')"` 预下载模型 |
+| 首次解析 PDF 卡住或极慢 | DocLing 首次转换需从 HuggingFace 下载约 505 MB 模型（`ds4sd/docling-models` v2.1.0）并缓存到 `~/.cache/huggingface`；若 `huggingface.co` 不可达或解析到异常 IP（进程出现大量 `SYN_SENT`），在 `.env` 设置 `HF_ENDPOINT=https://hf-mirror.com` 后重启 `docling_server.py`，也可提前执行 `HF_ENDPOINT=https://hf-mirror.com .venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('ds4sd/docling-models', revision='v2.1.0')"` 预下载模型。项目默认关闭 OCR（`DOCLING_ENABLE_OCR=false`）以避免 EasyOCR 再从 GitHub 下载模型；若需解析扫描版 PDF 且开启 OCR，首次转换需额外下载 EasyOCR 权重 |
 | 端口冲突 | 通过 `ARXIV_SERVER_PORT` / `DOCLING_SERVER_PORT` / `CLIENT_PORT` 调整，或执行 `bash kill_all.sh` |
 
 ### 安全注意事项

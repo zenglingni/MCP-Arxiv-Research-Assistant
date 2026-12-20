@@ -15,7 +15,9 @@
 * 首次真实解析 PDF 时，DocLing 会从 HuggingFace 下载
   ``ds4sd/docling-models``（约 505 MB）并缓存到 ``~/.cache/huggingface``。
   若默认域名不可达，可在 ``.env`` 设置 ``HF_ENDPOINT=https://hf-mirror.com``
-  后重启服务；模型只下载一次，后续转换直接命中本地缓存。
+  后重启服务；模型只下载一次，后续转换直接命中本地缓存；
+* 默认关闭 OCR（``DOCLING_ENABLE_OCR=false``），避免首次解析时 EasyOCR
+  再从 GitHub 下载检测/识别权重；需要解析扫描版 PDF 时可显式开启。
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from dotenv import load_dotenv
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from mcp.server.fastmcp import FastMCP
 
-from app_config import get_env_int, get_env_str
+from app_config import get_env_bool, get_env_int, get_env_str
 
 logger = logging.getLogger(__name__)
 
@@ -68,15 +70,29 @@ def get_document_converter() -> Any:
     下载约 505 MB 模型并缓存到 ``~/.cache/huggingface``；该请求由
     ``huggingface_hub`` 读取 ``HF_ENDPOINT``，因此网络不通时首次转换会
     明显变慢甚至卡在连接阶段，生产部署需确保模型源可访问或预先缓存。
+
+    默认通过 ``DOCLING_ENABLE_OCR=false`` 关闭 OCR：arXiv 等数字版 PDF
+    自带文本层，关闭 OCR 可避免首次解析时 EasyOCR 从 GitHub 下载模型；
+    如需解析扫描版 PDF，可在 ``.env`` 设置 ``DOCLING_ENABLE_OCR=true``。
     """
     try:
-        from docling.document_converter import DocumentConverter
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
     except ImportError as exc:  # 未安装 docling 时给出可操作的报错信息
         raise RuntimeError(
             "The 'docling' package is required to extract article content. "
             "Install it with: pip install -r requirements-docling.txt"
         ) from exc
-    return DocumentConverter()
+    pipeline_options = PdfPipelineOptions()
+    # 默认关闭 OCR：避免 EasyOCR 首次从 GitHub 下载权重拖慢/阻塞 PDF 解析；
+    # 扫描版 PDF 可通过环境变量显式开启（首次启用时需允许下载 EasyOCR 模型）。
+    pipeline_options.do_ocr = get_env_bool("DOCLING_ENABLE_OCR", False)
+    return DocumentConverter(
+        format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)
+        }
+    )
 
 
 def _normalize_hostname(hostname: str) -> str:
@@ -241,7 +257,7 @@ def first_lines(text: str, chunk_size: int = 1536) -> str:
 
 @mcp.tool(
     name="extract_article_content",
-    description="Extracts the full text content from a research article PDF using OCR technology based on its pdf link `article_url`",
+    description="Extracts the full text content from a research article PDF using DocLing based on its pdf link `article_url`",
 )
 async def get_article_content(article_url: str) -> str:
     """提取论文全文（根据 PDF 链接 ``article_url``）。"""

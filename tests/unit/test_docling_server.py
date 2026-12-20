@@ -194,18 +194,43 @@ def test_get_document_converter_missing_docling_raises(monkeypatch, clear_doclin
 
 @pytest.mark.positive
 def test_get_document_converter_is_lazy_and_cached(monkeypatch, clear_docling_caches):
-    """正向：docling 存在时被懒加载且只实例化一次。"""
-    created: list[types.ModuleType] = []
+    """正向：docling 存在时被懒加载且只实例化一次，默认关闭 OCR。"""
+    created: list[object] = []
+    pipeline_options_seen: list[object] = []
+
+    class FakePipelineOptions:
+        def __init__(self) -> None:
+            self.do_ocr = True
+
+    class FakePdfFormatOption:
+        def __init__(self, pipeline_options) -> None:
+            self.pipeline_options = pipeline_options
+            pipeline_options_seen.append(pipeline_options)
+
+    class FakeInputFormat:
+        PDF = "pdf"
 
     class FakeDocumentConverter:
-        def __init__(self) -> None:
+        def __init__(self, format_options=None) -> None:
+            self.format_options = format_options
             created.append(self)
 
-    fake_pkg = types.ModuleType("docling")
-    fake_module = types.ModuleType("docling.document_converter")
-    fake_module.DocumentConverter = FakeDocumentConverter
-    monkeypatch.setitem(sys.modules, "docling", fake_pkg)
-    monkeypatch.setitem(sys.modules, "docling.document_converter", fake_module)
+    fake_converter = types.ModuleType("docling.document_converter")
+    fake_converter.DocumentConverter = FakeDocumentConverter
+    fake_converter.PdfFormatOption = FakePdfFormatOption
+    fake_base = types.ModuleType("docling.datamodel.base_models")
+    fake_base.InputFormat = FakeInputFormat
+    fake_pipeline = types.ModuleType("docling.datamodel.pipeline_options")
+    fake_pipeline.PdfPipelineOptions = FakePipelineOptions
+    monkeypatch.delenv("DOCLING_ENABLE_OCR", raising=False)
+    for name, module in {
+        "docling": types.ModuleType("docling"),
+        "docling.document_converter": fake_converter,
+        "docling.datamodel": types.ModuleType("docling.datamodel"),
+        "docling.datamodel.base_models": fake_base,
+        "docling.datamodel.pipeline_options": fake_pipeline,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
 
     first = docling_server.get_document_converter()
     second = docling_server.get_document_converter()
@@ -213,6 +238,51 @@ def test_get_document_converter_is_lazy_and_cached(monkeypatch, clear_docling_ca
     assert isinstance(first, FakeDocumentConverter)
     assert first is second
     assert len(created) == 1
+    assert pipeline_options_seen[0].do_ocr is False
+    assert FakeInputFormat.PDF in first.format_options
+
+
+@pytest.mark.positive
+def test_get_document_converter_enables_ocr_from_env(monkeypatch, clear_docling_caches):
+    """正向：DOCLING_ENABLE_OCR=true 时开启 OCR（兼容扫描版 PDF）。"""
+    seen: list[object] = []
+
+    class FakePipelineOptions:
+        def __init__(self) -> None:
+            self.do_ocr = False
+
+    class FakePdfFormatOption:
+        def __init__(self, pipeline_options) -> None:
+            self.pipeline_options = pipeline_options
+            seen.append(pipeline_options)
+
+    class FakeInputFormat:
+        PDF = "pdf"
+
+    class FakeDocumentConverter:
+        def __init__(self, format_options=None) -> None:
+            self.format_options = format_options
+
+    fake_converter = types.ModuleType("docling.document_converter")
+    fake_converter.DocumentConverter = FakeDocumentConverter
+    fake_converter.PdfFormatOption = FakePdfFormatOption
+    fake_base = types.ModuleType("docling.datamodel.base_models")
+    fake_base.InputFormat = FakeInputFormat
+    fake_pipeline = types.ModuleType("docling.datamodel.pipeline_options")
+    fake_pipeline.PdfPipelineOptions = FakePipelineOptions
+    monkeypatch.setenv("DOCLING_ENABLE_OCR", " true ")
+    for name, module in {
+        "docling": types.ModuleType("docling"),
+        "docling.document_converter": fake_converter,
+        "docling.datamodel": types.ModuleType("docling.datamodel"),
+        "docling.datamodel.base_models": fake_base,
+        "docling.datamodel.pipeline_options": fake_pipeline,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    docling_server.get_document_converter()
+
+    assert seen[0].do_ocr is True
 
 
 # ---------------------------------------------------------------------------

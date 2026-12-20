@@ -33,7 +33,7 @@ FastAPI Client (client_server.py, 8080)
 | --- | --- | --- |
 | `app_config.py` | 环境变量解析与范围校验 | 空白回退、非有限浮点、越界值快速失败 |
 | `arxiv_server.py` | 检索 arXiv 论文并格式化输出 | 查询词长度、结果数上限、网络超时/重试（`ARXIV_REQUEST_TIMEOUT`/`ARXIV_NUM_RETRIES`）、网络异常、空结果 |
-| `docling_server.py` | PDF 转换 Markdown、token 预览截断 | SSRF 防护、chunk_size 范围、docling 可选依赖、空文本、`.env` 加载与 `HF_ENDPOINT` 首次模型下载 |
+| `docling_server.py` | PDF 转换 Markdown、token 预览截断 | SSRF 防护、chunk_size 范围、docling 可选依赖、OCR 开关（`DOCLING_ENABLE_OCR`）、空文本、`.env` 加载与 `HF_ENDPOINT` 首次模型下载 |
 | `client_server.py` | 协调 Agent 与 MCP、对外暴露 API | prompt 校验、缺失配置、整体执行超时（`RESEARCH_TIMEOUT`）、异常映射与脱敏、消息序列化 |
 | `streamlit_app.py` | 多会话聊天 UI | 会话状态恢复、前端读超时（`RESEARCH_API_TIMEOUT`）与错误响应、空 AI 回复、多轮历史 |
 
@@ -112,7 +112,7 @@ FastAPI Client (client_server.py, 8080)
 │   │   ├── factories.py                  # 统一 Mock 数据与测试替身工厂
 │   │   ├── fake_streamlit.py             # 轻量 Streamlit 运行时替身
 │   │   └── data/*.json                   # 样例数据（arXiv 结果、文章、文档、Agent 响应）
-│   ├── unit/                             # 214 个单元测试
+│   ├── unit/                             # 230 个单元测试
 │   ├── integration/                      # 22 个集成测试
 │   ├── e2e/                              # 4 个端到端测试（AppTest 全链路）
 │   ├── security/                         # 18 个安全测试
@@ -212,7 +212,7 @@ FastAPI Client (client_server.py, 8080)
 | LLM/MCP 网络不稳定或需密钥 | 工厂注入伪实现，测试完全离线；真实联调交由 Docker Compose + `.env` 手工验证 |
 | arXiv 网络不可达导致检索挂起 | `arxiv_server.build_arxiv_client()` 注入 `ARXIV_REQUEST_TIMEOUT=15s` 与 `ARXIV_NUM_RETRIES=1`；单测验证 timeout 注入、环境变量覆盖与非法配置快速失败 |
 | 上游异常导致 `/research` 无限等待 | `client_server.process_prompt()` 使用 `asyncio.wait_for` 限制整体执行时间 `RESEARCH_TIMEOUT=120s`（小于 Streamlit 读超时 300s），超时转换为脱敏 502；单测模拟挂起 Agent 验证 |
-| DocLing 首次解析下载模型被网络阻断 | `docling_server` 启动时加载 `.env`，支持 `HF_ENDPOINT` 指向镜像（如 `https://hf-mirror.com`）；首次下载约 505 MB 并缓存到 `~/.cache/huggingface`，在 README 与 `.env.template` 中给出配置与排错说明 |
+| DocLing 首次解析下载模型被网络阻断 | `docling_server` 启动时加载 `.env`，支持 `HF_ENDPOINT` 指向镜像（如 `https://hf-mirror.com`）；首次下载约 505 MB 并缓存到 `~/.cache/huggingface`，在 README 与 `.env.template` 中给出配置与排错说明；默认关闭 OCR（`DOCLING_ENABLE_OCR=false`）避免 EasyOCR 再从 GitHub 下载权重 |
 | UI 状态跨运行污染 | 单元测试使用 FakeStreamlit 每例重置；E2E 使用独立 AppTest 实例 |
 | SSRF 变体绕过 | 校验协议白名单、凭证、localhost/子域/尾点、私网/回环/链路本地/保留地址、IPv4 映射 IPv6、十进制/十六进制/短格式混淆 IP；支持显式主机白名单 |
 | 性能阈值抖动 | 阈值宽松且覆盖并发/大文本防退化场景，不追求微基准精确值 |

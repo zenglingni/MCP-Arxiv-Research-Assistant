@@ -1,6 +1,6 @@
 """app_config 模块单元测试。
 
-覆盖字符串/整数/浮点环境变量读取工具的正向、边界与异常场景，
+覆盖字符串/整数/浮点/布尔环境变量读取工具的正向、边界与异常场景，
 包括默认值回退、边界范围校验、非法数值与非有限数处理。
 """
 
@@ -10,6 +10,7 @@ import pytest
 
 from app_config import (
     ConfigurationError,
+    get_env_bool,
     get_env_float,
     get_env_int,
     get_env_str,
@@ -188,3 +189,46 @@ def test_get_env_float_above_maximum_raises(monkeypatch):
     monkeypatch.setenv("TEST_FLOAT", "11")
     with pytest.raises(ConfigurationError, match="<= 10"):
         get_env_float("TEST_FLOAT", 5.0, maximum=10.0)
+
+
+# ---------------------------------------------------------------------------
+# get_env_bool
+# ---------------------------------------------------------------------------
+@pytest.mark.positive
+def test_get_env_bool_returns_default_when_unset(monkeypatch):
+    """正向：变量未设置时返回默认布尔值。"""
+    monkeypatch.delenv("TEST_BOOL", raising=False)
+    assert get_env_bool("TEST_BOOL", False) is False
+    assert get_env_bool("TEST_BOOL", True) is True
+
+
+@pytest.mark.boundary
+def test_get_env_bool_blank_value_uses_default(monkeypatch):
+    """边界：空白字符串回退默认值。"""
+    monkeypatch.setenv("TEST_BOOL", "   ")
+    assert get_env_bool("TEST_BOOL", True) is True
+
+
+@pytest.mark.boundary
+@pytest.mark.parametrize("raw", ["1", "true", "TRUE", " yes ", "On"])
+def test_get_env_bool_accepts_truthy_values(monkeypatch, raw):
+    """边界：常见真值写法（忽略大小写与空白）均解析为 True。"""
+    monkeypatch.setenv("TEST_BOOL", raw)
+    assert get_env_bool("TEST_BOOL", False) is True
+
+
+@pytest.mark.boundary
+@pytest.mark.parametrize("raw", ["0", "false", "FALSE", " no ", "Off"])
+def test_get_env_bool_accepts_falsy_values(monkeypatch, raw):
+    """边界：常见假值写法（忽略大小写与空白）均解析为 False。"""
+    monkeypatch.setenv("TEST_BOOL", raw)
+    assert get_env_bool("TEST_BOOL", True) is False
+
+
+@pytest.mark.error
+@pytest.mark.parametrize("raw", ["maybe", "2", "tru"])
+def test_get_env_bool_rejects_invalid_value(monkeypatch, raw):
+    """异常：无法识别的布尔字面量抛出 ConfigurationError。"""
+    monkeypatch.setenv("TEST_BOOL", raw)
+    with pytest.raises(ConfigurationError, match="must be a boolean"):
+        get_env_bool("TEST_BOOL", False)
