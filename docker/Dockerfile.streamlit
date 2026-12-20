@@ -11,12 +11,14 @@ RUN pip install --index-url "$PIP_INDEX_URL" --no-cache-dir \
     requests==2.32.5 \
     streamlit==1.56.0
 
-ENV PYTHONUNBUFFERED=1
+# 源码统一放在 src/ 目录；显式设置 PYTHONPATH 保证 streamlit 脚本可导入同目录模块
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src
 
 EXPOSE 8501
 
-# 复制前端主程序、回答操作模块与 Streamlit 主题配置
-COPY app_config.py message_actions.py streamlit_app.py ./
+# 复制前端主程序、回答操作模块与 Streamlit 主题配置（保持仓库 src/ 目录结构）
+COPY src/app_config.py src/message_actions.py src/streamlit_app.py ./src/
 COPY .streamlit ./.streamlit
 
-CMD ["streamlit", "run", "streamlit_app.py", "--server.address=0.0.0.0"]
+CMD ["streamlit", "run", "src/streamlit_app.py", "--server.address=0.0.0.0"]

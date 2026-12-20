@@ -10,4 +10,4 @@ if [[ -x ".venv/bin/python" ]]; then
 else
   PY="python3"
 fi
-exec "$PY" docling_server.py "$@"
+exec "$PY" src/docling_server.py "$@"

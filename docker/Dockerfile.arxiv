@@ -5,7 +5,8 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ARXIV_SERVER_HOST=0.0.0.0 \
-    ARXIV_SERVER_PORT=8000
+    ARXIV_SERVER_PORT=8000 \
+    PYTHONPATH=/app/src
 
 # 允许通过构建参数切换 PyPI 镜像源（默认官方源，国内可在 .env 设置 PIP_INDEX_URL）
 ARG PIP_INDEX_URL=https://pypi.org/simple
@@ -21,6 +22,7 @@ RUN pip install --index-url "$PIP_INDEX_URL" --no-cache-dir \
 
 EXPOSE 8000
 
-COPY app_config.py arxiv_server.py ./
+# 源码位于 src/ 目录，镜像内保持相同目录结构并配置 PYTHONPATH
+COPY src/app_config.py src/arxiv_server.py ./src/
 
-CMD ["python", "arxiv_server.py"]
+CMD ["python", "src/arxiv_server.py"]

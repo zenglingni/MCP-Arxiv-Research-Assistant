@@ -1,7 +1,8 @@
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-pythonpath = ["."]
+# 源码统一位于 src/ 目录；同时保留项目根目录以导入 tests 包
+pythonpath = ["src", "."]
 addopts = [
   "-ra",
   "--strict-markers",

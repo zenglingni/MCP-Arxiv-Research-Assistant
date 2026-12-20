@@ -8,4 +8,6 @@ if [[ -x ".venv/bin/streamlit" ]]; then
 else
   STREAMLIT="streamlit"
 fi
-exec "$STREAMLIT" run streamlit_app.py "$@"
+# 源码统一位于 src/ 目录，显式加入 PYTHONPATH 保证可导入同目录的 message_actions 等模块
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$STREAMLIT" run src/streamlit_app.py "$@"

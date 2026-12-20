@@ -25,16 +25,16 @@
 用户浏览器
    │ 输入研究问题
    ▼
-Streamlit UI (streamlit_app.py, 端口 8501)
+Streamlit UI (src/streamlit_app.py, 端口 8501)
    │ HTTP POST /research {"prompt": "..."}（显式超时，可配置 RESEARCH_API_URL）
    ▼
-FastAPI Client (client_server.py, 端口 8080)
+FastAPI Client (src/client_server.py, 端口 8080)
    │ LangGraph create_react_agent + ChatOpenAI
    │   └─ DeepSeek 模型：DEEPSEEK_MODEL / DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL
    │ MultiServerMCPClient（ARXIV_SERVER_URL / DOCLING_SERVER_URL）
-   ├──────────────► arXiv MCP (arxiv_server.py, 端口 8000/sse)
+   ├──────────────► arXiv MCP (src/arxiv_server.py, 端口 8000/sse)
    │                   └─ search_arxiv
-   └──────────────► DocLing MCP (docling_server.py, 端口 8001/sse)
+   └──────────────► DocLing MCP (src/docling_server.py, 端口 8001/sse)
                        ├─ extract_article_content
                        └─ get_article_preview
 ```
@@ -43,12 +43,13 @@ FastAPI Client (client_server.py, 端口 8080)
 
 ```
 .
-├── app_config.py                # 通用环境变量读取与校验（仅依赖标准库）
-├── arxiv_server.py              # arXiv MCP 服务
-├── docling_server.py            # DocLing MCP 服务（SSRF 防护、懒加载 docling/tiktoken）
-├── client_server.py             # FastAPI 协调服务 + ReAct Agent（DeepSeek 模型）
-├── streamlit_app.py             # Streamlit 聊天界面
-├── message_actions.py           # 助手回答操作模块（复制/点赞/微信分享/收藏）
+├── src/                         # 项目核心源码（pytest 通过 pythonpath 引入）
+│   ├── app_config.py            # 通用环境变量读取与校验（仅依赖标准库）
+│   ├── arxiv_server.py          # arXiv MCP 服务
+│   ├── docling_server.py        # DocLing MCP 服务（SSRF 防护、懒加载 docling/tiktoken）
+│   ├── client_server.py         # FastAPI 协调服务 + ReAct Agent（DeepSeek 模型）
+│   ├── streamlit_app.py         # Streamlit 聊天界面
+│   └── message_actions.py       # 助手回答操作模块（复制/点赞/微信分享/收藏）
 ├── .streamlit/config.toml       # Streamlit 青春活力主题与客户端配置
 ├── .env.template                # 环境变量模板（可提交，不含密钥）
 ├── .env                         # 本地真实配置（已被 .gitignore 忽略，切勿提交）
@@ -81,7 +82,7 @@ FastAPI Client (client_server.py, 端口 8080)
 
 ## 2. 环境变量说明
 
-### 2.1 DeepSeek 模型配置（`client_server.py` 使用）
+### 2.1 DeepSeek 模型配置（`src/client_server.py` 使用）
 
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -203,13 +204,13 @@ bash run_client.sh
 bash run_app.sh
 ```
 
-也可以直接使用 Python 命令：
+也可以直接使用 Python 命令（源码位于 `src/` 目录；启动脚本已自动处理 `PYTHONPATH`，手动启动 Streamlit 时显式指定）：
 
 ```bash
-python arxiv_server.py
-python docling_server.py
-python client_server.py
-streamlit run streamlit_app.py
+python src/arxiv_server.py
+python src/docling_server.py
+python src/client_server.py
+PYTHONPATH=src streamlit run src/streamlit_app.py
 ```
 
 ### 步骤 5：验证服务可用
@@ -393,7 +394,7 @@ make hooks
 
 ## 5. API 与工具接口说明
 
-### FastAPI（`client_server.py`，默认 8080）
+### FastAPI（`src/client_server.py`，默认 8080）
 
 | 方法 | 路径 | 请求体 | 响应 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -420,12 +421,14 @@ make hooks
 
 ### 模块职责速查
 
-- `app_config.py`：`get_env_str/int/float/bool`，统一空白回退、范围/布尔校验与 `ConfigurationError`，错误信息不泄漏取值；
-- `arxiv_server.py`：`validate_search_arguments`、`build_arxiv_client`（注入 `ARXIV_REQUEST_TIMEOUT` 与 `ARXIV_NUM_RETRIES`）、`Article.from_arxiv_result`（提取真实 `Abs Url` 与 `PDF Url`）、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
-- `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`（首次转换下载并缓存模型，默认通过 `DOCLING_ENABLE_OCR` 关闭 OCR）、`first_lines`、两个 MCP 工具；启动时加载 `.env`，`docling`/`tiktoken` 懒加载并缓存；
-- `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入与 `RESEARCH_TIMEOUT` 整体超时）、`AGENT_SYSTEM_PROMPT`（通过 `state_modifier` 强制仅引用工具返回的真实链接、禁止编造 arXiv 编号）、`MAX_PROMPT_LENGTH=32000` 请求校验与 FastAPI 路由；
-- `streamlit_app.py`：纯函数 `query_research_assistant`（HTTP 错误优先展示后端 `detail` 并映射为中文）、`_localize_error_detail`（常见英文错误中文化）、`build_message_history`（支持 `max_chars` 自动裁剪旧历史，预算 `MAX_HISTORY_CHARS=30000`）、`extract_ai_response`、`error_detail`、主题样式 `THEME_CSS`/`inject_theme_styles` 与界面 `main`。
-- `message_actions.py`：助手回答操作栏模块，提供复制（浏览器剪贴板 API + `execCommand` 回退，样式与全局主题变量一致）、点赞/取消点赞、分享到微信（中文分享文案与 `?share=` 可分享链接）、收藏/取消收藏及侧边栏收藏夹查看。
+所有核心源码统一位于 `src/` 目录：
+
+- `src/app_config.py`：`get_env_str/int/float/bool`，统一空白回退、范围/布尔校验与 `ConfigurationError`，错误信息不泄漏取值；
+- `src/arxiv_server.py`：`validate_search_arguments`、`build_arxiv_client`（注入 `ARXIV_REQUEST_TIMEOUT` 与 `ARXIV_NUM_RETRIES`）、`Article.from_arxiv_result`（提取真实 `Abs Url` 与 `PDF Url`）、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
+- `src/docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`（首次转换下载并缓存模型，默认通过 `DOCLING_ENABLE_OCR` 关闭 OCR）、`first_lines`、两个 MCP 工具；启动时加载 `.env`，`docling`/`tiktoken` 懒加载并缓存；
+- `src/client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入与 `RESEARCH_TIMEOUT` 整体超时）、`AGENT_SYSTEM_PROMPT`（通过 `state_modifier` 强制仅引用工具返回的真实链接、禁止编造 arXiv 编号）、`MAX_PROMPT_LENGTH=32000` 请求校验与 FastAPI 路由；
+- `src/streamlit_app.py`：纯函数 `query_research_assistant`（HTTP 错误优先展示后端 `detail` 并映射为中文）、`_localize_error_detail`（常见英文错误中文化）、`build_message_history`（支持 `max_chars` 自动裁剪旧历史，预算 `MAX_HISTORY_CHARS=30000`）、`extract_ai_response`、`error_detail`、主题样式 `THEME_CSS`/`inject_theme_styles` 与界面 `main`。
+- `src/message_actions.py`：助手回答操作栏模块，提供复制（浏览器剪贴板 API + `execCommand` 回退，样式与全局主题变量一致）、点赞/取消点赞、分享到微信（中文分享文案与 `?share=` 可分享链接）、收藏/取消收藏及侧边栏收藏夹查看。
 
 ### 常见问题
 

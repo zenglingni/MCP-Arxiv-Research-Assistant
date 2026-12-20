@@ -8,4 +8,4 @@ if [[ -x ".venv/bin/python" ]]; then
 else
   PY="python3"
 fi
-exec "$PY" arxiv_server.py "$@"
+exec "$PY" src/arxiv_server.py "$@"

@@ -109,7 +109,7 @@ assert fake.session_state.chats[1]["messages"][-1]["role"] == "assistant"
 ```python
 # E2E：AppTest 真实执行脚本，requests.post 路由到 FastAPI TestClient
 monkeypatch.setattr(requests, "post", fake_post_using_testclient)
-at = AppTest.from_file("streamlit_app.py", default_timeout=20)
+at = AppTest.from_file("src/streamlit_app.py", default_timeout=20)
 at.run()
 at.chat_input[0].set_value("hello").run()
 assert not at.exception

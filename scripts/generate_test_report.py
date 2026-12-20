@@ -27,13 +27,13 @@ DEFAULT_OUTPUT = ROOT_DIR / "reports" / "TEST_REPORT.md"
 # 每条记录包含：涉及模块/范围、原缺陷、修复措施，生成 Markdown 时渲染为表格行。
 FIXED_DEFECTS = [
     {
-        "area": "arxiv_server.py",
+        "area": "src/arxiv_server.py",
         "issue": "监听地址/端口硬编码，参数无校验，同步阻塞事件循环，异常直接抛出且空结果返回空串",
         "fix": "改为环境变量配置；校验 query 长度与 max_results 范围；使用 asyncio.to_thread；"
         "包装网络异常并记录日志；空结果返回可读提示；Article 防御式解析缺失字段",
     },
     {
-        "area": "docling_server.py",
+        "area": "src/docling_server.py",
         "issue": "空文本触发 IndexError；chunk_size 未校验；tiktoken/docling 重复或顶层加载；"
         "URL 无安全校验存在 SSRF 风险",
         "fix": "空文本返回空串；校验 chunk_size 1..200000；懒加载并缓存依赖；"
@@ -41,7 +41,7 @@ FIXED_DEFECTS = [
         "十进制/十六进制/短格式 IP、IPv4 映射 IPv6）的 SSRF 防护与主机白名单",
     },
     {
-        "area": "client_server.py",
+        "area": "src/client_server.py",
         "issue": "模块导入即读取环境变量导致强依赖；MCP 地址硬编码 localhost 在容器内不可用；"
         "消息内容非字符串时序列化风险；无输入校验、无异常映射、无健康检查",
         "fix": "懒加载模型并抛出仅含变量名的 ConfigurationError；MCP 地址支持环境变量；"
@@ -50,7 +50,7 @@ FIXED_DEFECTS = [
         "（DEEPSEEK_API_KEY 必填，DEEPSEEK_BASE_URL/DEEPSEEK_MODEL 默认 api.deepseek.com 与 deepseek-chat）",
     },
     {
-        "area": "streamlit_app.py",
+        "area": "src/streamlit_app.py",
         "issue": "requests 无超时；未检查 HTTP 状态与非法 JSON；响应非对象时崩溃；"
         "active_chat_id 损坏导致 radio index 越界；API 地址硬编码",
         "fix": "增加可配置超时与状态码/JSON/类型校验；拆分为可单测纯函数；"

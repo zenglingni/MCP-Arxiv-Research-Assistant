@@ -6,7 +6,8 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DOCLING_SERVER_HOST=0.0.0.0 \
-    DOCLING_SERVER_PORT=8001
+    DOCLING_SERVER_PORT=8001 \
+    PYTHONPATH=/app/src
 
 # 允许通过构建参数切换 PyPI / PyTorch 镜像源（默认官方源，国内可在 .env 覆盖）
 ARG PIP_INDEX_URL=https://pypi.org/simple
@@ -81,6 +82,7 @@ RUN pip install --no-cache-dir --index-url "$PIP_INDEX_URL" --timeout 120 --retr
 
 EXPOSE 8001
 
-COPY app_config.py docling_server.py ./
+# 源码位于 src/ 目录，镜像内保持相同目录结构并配置 PYTHONPATH
+COPY src/app_config.py src/docling_server.py ./src/
 
-CMD ["python", "docling_server.py"]
+CMD ["python", "src/docling_server.py"]

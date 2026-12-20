@@ -170,11 +170,14 @@ def test_dockerfiles_do_not_bake_env_file(project_root: Path):
 
 @pytest.mark.positive
 def test_streamlit_image_includes_frontend_modules_and_theme(project_root: Path):
-    """正向（部署基线）：Streamlit 镜像包含回答操作模块与全站主题配置。"""
+    """正向（部署基线）：Streamlit 镜像从 src/ 复制前端模块并包含全站主题配置。"""
     dockerfile = (project_root / "docker" / "Dockerfile.streamlit").read_text(
         encoding="utf-8"
     )
-    assert "message_actions.py" in dockerfile
+    # 源码迁移到 src/ 后镜像构建必须同步更新路径，避免漏拷贝模块导致容器启动失败
+    assert "src/app_config.py" in dockerfile
+    assert "src/message_actions.py" in dockerfile
+    assert "src/streamlit_app.py" in dockerfile
     assert "COPY .streamlit ./.streamlit" in dockerfile
     theme_config = (project_root / ".streamlit" / "config.toml").read_text(
         encoding="utf-8"

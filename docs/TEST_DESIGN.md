@@ -4,12 +4,12 @@
 
 本文档描述项目的完整测试体系设计，包括测试目标、分层策略、目录结构、核心业务路径场景矩阵、Mock 数据管理、质量门禁与自动化流水线。覆盖范围：
 
-- `app_config.py`：通用环境变量读取与校验工具
-- `arxiv_server.py`：arXiv MCP 服务（`search_arxiv` 工具）
-- `docling_server.py`：DocLing MCP 服务（`extract_article_content`、`get_article_preview` 工具）
-- `client_server.py`：FastAPI 协调服务（`/research`、`/health`）与 ReAct Agent 调用
-- `streamlit_app.py`：全中文多会话聊天界面、青春活力主题样式与后端请求封装
-- `message_actions.py`：助手回答操作栏（复制/点赞/微信分享/收藏）与分享链接只读展示
+- `src/app_config.py`：通用环境变量读取与校验工具
+- `src/arxiv_server.py`：arXiv MCP 服务（`search_arxiv` 工具）
+- `src/docling_server.py`：DocLing MCP 服务（`extract_article_content`、`get_article_preview` 工具）
+- `src/client_server.py`：FastAPI 协调服务（`/research`、`/health`）与 ReAct Agent 调用
+- `src/streamlit_app.py`：全中文多会话聊天界面、青春活力主题样式与后端请求封装
+- `src/message_actions.py`：助手回答操作栏（复制/点赞/微信分享/收藏）与分享链接只读展示
 - 配套配置与部署文件：`requirements*.txt`、`Dockerfile.*`、`docker-compose.yml`、`.streamlit/config.toml`、启动脚本、`.env.template`
 
 不在默认测试范围（通过标记隔离）：真实调用外部 arXiv/LLM 服务、真实下载 PDF 与 OCR、真实启动 Docker 容器的长时间集成联调。
@@ -20,24 +20,24 @@
 用户浏览器
    │ 输入研究问题
    ▼
-Streamlit UI (streamlit_app.py, 8501)
+Streamlit UI (src/streamlit_app.py, 8501)
    │ HTTP POST /research {"prompt": "..."}（显式超时，可配置 RESEARCH_API_URL）
    ▼
-FastAPI Client (client_server.py, 8080)
+FastAPI Client (src/client_server.py, 8080)
    │ LangGraph create_react_agent + ChatOpenAI（DEEPSEEK_MODEL/DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL）
    │ MultiServerMCPClient（ARXIV_SERVER_URL / DOCLING_SERVER_URL）
-   ├──────────────► arXiv MCP (arxiv_server.py, 8000/sse)  ── search_arxiv
-   └──────────────► DocLing MCP (docling_server.py, 8001/sse) ── extract_article_content / get_article_preview
+   ├──────────────► arXiv MCP (src/arxiv_server.py, 8000/sse)  ── search_arxiv
+   └──────────────► DocLing MCP (src/docling_server.py, 8001/sse) ── extract_article_content / get_article_preview
 ```
 
 | 模块 | 核心职责 | 关键边界/风险点 |
 | --- | --- | --- |
-| `app_config.py` | 环境变量解析与范围校验 | 空白回退、非有限浮点、越界值快速失败 |
-| `arxiv_server.py` | 检索 arXiv 论文并格式化输出（含真实 `Abs Url`/`PDF Url`） | 查询词长度、结果数上限、网络超时/重试（`ARXIV_REQUEST_TIMEOUT`/`ARXIV_NUM_RETRIES`）、网络异常、空结果、缺失链接降级 |
-| `docling_server.py` | PDF 转换 Markdown、token 预览截断 | SSRF 防护、chunk_size 范围、docling 可选依赖、OCR 开关（`DOCLING_ENABLE_OCR`）、空文本、`.env` 加载与 `HF_ENDPOINT` 首次模型下载 |
-| `client_server.py` | 协调 Agent 与 MCP、对外暴露 API | prompt 校验、缺失配置、整体执行超时（`RESEARCH_TIMEOUT`）、异常映射与脱敏、消息序列化、`AGENT_SYSTEM_PROMPT` 防链接编造约束 |
-| `streamlit_app.py` | 全中文多会话聊天 UI 与青春活力主题 | 会话状态恢复、前端读超时（`RESEARCH_API_TIMEOUT`）与错误响应及中文化映射、空 AI 回复、多轮历史、主题 CSS 注入 |
-| `message_actions.py` | 回答操作栏：复制按钮片段、点赞/收藏状态、微信分享文案与 `?share=` 链接编解码、收藏夹与分享只读展示 | 状态损坏容错、令牌非法/超长、链接超长降级、HTML/JS 转义、空内容拒绝、剪贴板回退、布局文案中文化 |
+| `src/app_config.py` | 环境变量解析与范围校验 | 空白回退、非有限浮点、越界值快速失败 |
+| `src/arxiv_server.py` | 检索 arXiv 论文并格式化输出（含真实 `Abs Url`/`PDF Url`） | 查询词长度、结果数上限、网络超时/重试（`ARXIV_REQUEST_TIMEOUT`/`ARXIV_NUM_RETRIES`）、网络异常、空结果、缺失链接降级 |
+| `src/docling_server.py` | PDF 转换 Markdown、token 预览截断 | SSRF 防护、chunk_size 范围、docling 可选依赖、OCR 开关（`DOCLING_ENABLE_OCR`）、空文本、`.env` 加载与 `HF_ENDPOINT` 首次模型下载 |
+| `src/client_server.py` | 协调 Agent 与 MCP、对外暴露 API | prompt 校验、缺失配置、整体执行超时（`RESEARCH_TIMEOUT`）、异常映射与脱敏、消息序列化、`AGENT_SYSTEM_PROMPT` 防链接编造约束 |
+| `src/streamlit_app.py` | 全中文多会话聊天 UI 与青春活力主题 | 会话状态恢复、前端读超时（`RESEARCH_API_TIMEOUT`）与错误响应及中文化映射、空 AI 回复、多轮历史、主题 CSS 注入 |
+| `src/message_actions.py` | 回答操作栏：复制按钮片段、点赞/收藏状态、微信分享文案与 `?share=` 链接编解码、收藏夹与分享只读展示 | 状态损坏容错、令牌非法/超长、链接超长降级、HTML/JS 转义、空内容拒绝、剪贴板回退、布局文案中文化 |
 
 ## 3. 测试目标与质量指标
 
@@ -101,7 +101,14 @@ FastAPI Client (client_server.py, 8080)
 
 ```
 .
-├── pyproject.toml                        # pytest / coverage / 报告配置
+├── pyproject.toml                        # pytest / coverage / 报告配置（pythonpath 包含 src 与项目根）
+├── src/                                  # 核心业务源码（覆盖率统计范围）
+│   ├── app_config.py
+│   ├── arxiv_server.py
+│   ├── docling_server.py
+│   ├── client_server.py
+│   ├── streamlit_app.py
+│   └── message_actions.py
 ├── .streamlit/config.toml                # Streamlit 主题与客户端配置（配色一致性测试对象）
 ├── Makefile                              # 常用工程命令入口
 ├── scripts/
@@ -136,10 +143,11 @@ FastAPI Client (client_server.py, 8080)
 ## 7. 测试环境与依赖隔离
 
 - Python：本地验证环境为 Python 3.12（独立 `.venv`）；CI 矩阵覆盖 Python 3.10 与 3.12；Docker 镜像使用 `python:3.10-slim`。
+- 源码布局：6 个核心模块统一位于 `src/`，`pyproject.toml` 通过 `pythonpath = ["src", "."]` 将源码目录与项目根目录加入导入路径；覆盖率针对 `src/` 下 6 个模块统计。
 - 依赖对齐：`requirements.txt` 固定与 Dockerfile 一致的运行时版本；`requirements-dev.txt` 在运行时依赖上追加 `httpx`、`pytest`、`pytest-asyncio`、`pytest-cov`、`pytest-html`、`pytest-xdist`。
 - 可选重型依赖：`docling` 放于 `requirements-docling.txt`，默认测试通过 `monkeypatch` 替换 `get_document_converter` / `_get_encoder` 验证提取与预览逻辑，无需在 CI 安装 ML 依赖。
 - LLM/MCP 隔离：通过 `process_prompt(..., model=..., mcp_client_factory=..., agent_factory=...)` 依赖注入与 `FakeChatModel`/`FakeMCPClient`/`FakeAgent` 替换真实调用，测试离线、确定、无需 API Key。
-- UI 隔离：单元层使用 `FakeStreamlit` 模拟界面 API（同时注入 `streamlit_app.st` 与 `message_actions.st`），对 `unsafe_allow_html` 注入的主题样式单独归档到 `style_blocks`，避免污染 `markdown_values` 文案断言；E2E 层使用官方 `streamlit.testing.v1.AppTest` 真实执行脚本，并通过替换 `requests.post` 接入 ASGI `TestClient`。
+- UI 隔离：单元层使用 `FakeStreamlit` 模拟界面 API（同时注入 `streamlit_app.st` 与 `message_actions.st`），对 `unsafe_allow_html` 注入的主题样式单独归档到 `style_blocks`，避免污染 `markdown_values` 文案断言；E2E 层使用官方 `streamlit.testing.v1.AppTest` 真实执行 `src/streamlit_app.py` 脚本，并通过替换 `requests.post` 接入 ASGI `TestClient`。
 - 配置隔离：所有环境变量用例均使用 `monkeypatch.setenv/delenv`；涉及 `importlib.reload` 的用例在 `finally` 中恢复环境并重新加载模块，避免跨用例污染。
 - 缓存隔离：`get_document_converter` 与 `_get_encoder` 使用 `lru_cache`，相关 fixture 在用例前后调用 `cache_clear()`。
 
@@ -222,7 +230,7 @@ FastAPI Client (client_server.py, 8080)
 | SSRF 变体绕过 | 校验协议白名单、凭证、localhost/子域/尾点、私网/回环/链路本地/保留地址、IPv4 映射 IPv6、十进制/十六进制/短格式混淆 IP；支持显式主机白名单 |
 | 性能阈值抖动 | 阈值宽松且覆盖并发/大文本防退化场景，不追求微基准精确值 |
 | 密钥进入镜像/仓库 | Dockerfile 不 COPY `.env`，compose 运行时 `env_file` 注入，`.gitignore` 忽略 `.env`，安全测试静态校验 |
-| Docker 部署依赖漂移与重复下载（DocLing） | `Dockerfile.docling` 基于 Python 3.10 显式固定与 `mcp==1.4.1` 兼容的 `pydantic==2.10.5` / `pydantic-core==2.27.2` / `pydantic-settings==2.7.1` / `python-dotenv==1.0.1`（避免 `pydantic 2.12+` 移除 `eval_type_backport` 导致 DocLing 容器启动即崩溃），并固定 `numpy==1.26.4` / `opencv-python-headless==4.11.0.86` 避免 pip 反复回溯下载大体积 wheel；`docker-compose.yml` 透传 `HF_ENDPOINT`/`HF_HOME`/`DOCLING_ENABLE_OCR`/`DOCLING_ALLOWED_HOSTS` 并挂载 `${HOME}/.cache/huggingface:/root/.cache/huggingface` 复用宿主机约 505 MB 模型缓存；README 补充 Docker daemon 启动与相关排错说明。静态安全基线测试验证 Dockerfile 不烘焙 `.env`、compose 通过 `env_file` 运行时注入密钥，并校验 Streamlit 镜像包含 `message_actions.py` 与 `.streamlit` 主题配置 |
+| Docker 部署依赖漂移与重复下载（DocLing） | `Dockerfile.docling` 基于 Python 3.10 显式固定与 `mcp==1.4.1` 兼容的 `pydantic==2.10.5` / `pydantic-core==2.27.2` / `pydantic-settings==2.7.1` / `python-dotenv==1.0.1`（避免 `pydantic 2.12+` 移除 `eval_type_backport` 导致 DocLing 容器启动即崩溃），并固定 `numpy==1.26.4` / `opencv-python-headless==4.11.0.86` 避免 pip 反复回溯下载大体积 wheel；`docker-compose.yml` 透传 `HF_ENDPOINT`/`HF_HOME`/`DOCLING_ENABLE_OCR`/`DOCLING_ALLOWED_HOSTS` 并挂载 `${HOME}/.cache/huggingface:/root/.cache/huggingface` 复用宿主机约 505 MB 模型缓存；README 补充 Docker daemon 启动与相关排错说明。静态安全基线测试验证 Dockerfile 不烘焙 `.env`、compose 通过 `env_file` 运行时注入密钥，并校验 Streamlit 镜像从 `src/` 复制前端模块且包含 `.streamlit` 主题配置 |
 
 ## 13. 维护指南：新增测试
 

@@ -1,6 +1,6 @@
 """Streamlit 端到端流程测试。
 
-使用 Streamlit 官方 ``AppTest`` 真实执行 ``streamlit_app.py`` 脚本，
+使用 Streamlit 官方 ``AppTest`` 真实执行 ``src/streamlit_app.py`` 脚本，
 并通过替换 ``requests.post`` 将请求路由到真实 FastAPI 应用（仅替换
 模型/MCP/Agent 工厂），覆盖对话、多轮上下文、新建会话与后端失败提示。
 """
@@ -66,7 +66,7 @@ def _wire_full_stack(monkeypatch, project_root, *, agent):
         return _ResponseAdapter(response)
 
     monkeypatch.setattr(requests, "post", fake_post)
-    app_path = str(project_root / "streamlit_app.py")
+    app_path = str(project_root / "src" / "streamlit_app.py")
     at = AppTest.from_file(app_path, default_timeout=20)
     at.run()
     assert not at.exception

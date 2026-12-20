@@ -8,4 +8,4 @@ if [[ -x ".venv/bin/python" ]]; then
 else
   PY="python3"
 fi
-exec "$PY" client_server.py "$@"
+exec "$PY" src/client_server.py "$@"
