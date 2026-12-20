@@ -13,10 +13,15 @@
   注入服务名），不再写死在代码里。
 * :func:`process_prompt` 接受可选的关键字参数工厂，测试无需篡改模块全局
   变量即可注入伪实现；生产调用保持原有 ``process_prompt(prompt)`` 签名。
+* 通过 ``asyncio.wait_for`` 为单次 ``/research`` 设置整体超时
+  （``RESEARCH_TIMEOUT``，默认 120 秒），覆盖 LLM 规划与全部 MCP 工具调用；
+  该值小于 Streamlit 的 ``RESEARCH_API_TIMEOUT``（默认 300 秒），确保上游
+  异常时前端能收到后端返回的 502 错误，而不是一直等待到自己的读超时。
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from contextlib import AbstractAsyncContextManager
@@ -30,7 +35,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 from pydantic import BaseModel, Field, field_validator
 
-from app_config import ConfigurationError, get_env_int, get_env_str
+from app_config import ConfigurationError, get_env_float, get_env_int, get_env_str
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +48,14 @@ DEFAULT_DOCLING_SERVER_URL = "http://localhost:8001/sse"
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 MAX_PROMPT_LENGTH = 8000
+# 单次 /research 整体执行上限（秒），覆盖 LLM 规划、MCP 工具调用与内部重试。
+# 默认 120 秒：既给正常的多步研究流程留出余量，又必须小于 Streamlit 的
+# RESEARCH_API_TIMEOUT（默认 300 秒），确保后端超时返回的 502 能先于前端
+# 的 Read timed out 被接收。可通过环境变量 RESEARCH_TIMEOUT 覆盖（>= 1）。
+DEFAULT_RESEARCH_TIMEOUT = 120.0
+RESEARCH_TIMEOUT = get_env_float(
+    "RESEARCH_TIMEOUT", DEFAULT_RESEARCH_TIMEOUT, minimum=1.0
+)
 
 
 class ResearchRequest(BaseModel):
@@ -194,6 +207,7 @@ async def process_prompt(
     异常:
         ValueError: ``prompt`` 为空白或超长。
         ConfigurationError: 必需的 LLM 环境变量缺失。
+        RuntimeError: Agent 执行超过 ``RESEARCH_TIMEOUT`` 时抛出。
     """
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("`prompt` must be a non-empty string.")
@@ -211,10 +225,24 @@ async def process_prompt(
         """在已建立的 MCP 客户端会话上加载工具并执行一次 ReAct Agent。"""
         tools = await _load_mcp_tools(active_client)
         agent = make_agent(model_instance, tools)
-        response = await agent.ainvoke(
-            {"messages": [{"role": "user", "content": prompt}]},
-            debug=False,
-        )
+        # 用 wait_for 给“LLM 规划 + 多轮工具调用”设置统一上限：超时后会
+        # 取消当前协程并抛出 TimeoutError，这里统一转换为 RuntimeError，
+        # 交由 /research 映射为脱敏的 502 响应，避免堆栈/上游细节泄漏。
+        try:
+            response = await asyncio.wait_for(
+                agent.ainvoke(
+                    {"messages": [{"role": "user", "content": prompt}]},
+                    debug=False,
+                ),
+                timeout=RESEARCH_TIMEOUT,
+            )
+        except asyncio.TimeoutError as exc:
+            logger.error(
+                "Research request timed out after %s seconds", RESEARCH_TIMEOUT
+            )
+            raise RuntimeError(
+                f"Research request timed out after {RESEARCH_TIMEOUT} seconds."
+            ) from exc
         return {"messages": format_messages(response.get("messages", []))}
 
     mcp_client = client_factory()

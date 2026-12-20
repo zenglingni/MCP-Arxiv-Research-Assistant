@@ -7,6 +7,15 @@
 由于 ``article_url`` 属于不可信输入，模块内实施了 SSRF 防护：
 协议白名单、禁止内嵌凭证、屏蔽私有/回环/链路本地 IP，
 并支持通过 ``DOCLING_ALLOWED_HOSTS`` 配置额外允许的主机名。
+
+配置与首次模型下载：
+* 模块导入时调用 ``load_dotenv()`` 加载项目根目录 ``.env``（已存在的
+  环境变量优先），使 ``DOCLING_ALLOWED_HOSTS``、``HF_ENDPOINT`` 等配置对
+  独立启动的 DocLing MCP 服务同样生效；
+* 首次真实解析 PDF 时，DocLing 会从 HuggingFace 下载
+  ``ds4sd/docling-models``（约 505 MB）并缓存到 ``~/.cache/huggingface``。
+  若默认域名不可达，可在 ``.env`` 设置 ``HF_ENDPOINT=https://hf-mirror.com``
+  后重启服务；模型只下载一次，后续转换直接命中本地缓存。
 """
 
 from __future__ import annotations
@@ -19,12 +28,18 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
 
+from dotenv import load_dotenv
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from mcp.server.fastmcp import FastMCP
 
 from app_config import get_env_int, get_env_str
 
 logger = logging.getLogger(__name__)
+
+# 与 arxiv_server/client_server 保持一致：在读取任何配置常量前加载 .env，
+# 使 DOCLING_ALLOWED_HOSTS、HF_ENDPOINT 等可选配置对独立进程生效；
+# 已存在于进程环境中的变量优先级更高，便于容器/CI 覆盖。
+load_dotenv()
 
 SERVER_HOST = get_env_str("DOCLING_SERVER_HOST", "0.0.0.0")
 SERVER_PORT = get_env_int("DOCLING_SERVER_PORT", 8001, minimum=1, maximum=65535)
@@ -46,6 +61,13 @@ def get_document_converter() -> Any:
 
     ``docling`` 是可选的重型依赖（会拉取 ML 模型）。延迟导入可以保证
     在 CI/测试环境中仅通过 mock 即可验证提取逻辑，而无需安装 docling。
+
+    首次真实转换（``converter.convert``）时，DocLing 的
+    ``StandardPdfPipeline`` 会在未指定 ``artifacts_path`` 的情况下调用
+    ``snapshot_download("ds4sd/docling-models", revision="v2.1.0")``
+    下载约 505 MB 模型并缓存到 ``~/.cache/huggingface``；该请求由
+    ``huggingface_hub`` 读取 ``HF_ENDPOINT``，因此网络不通时首次转换会
+    明显变慢甚至卡在连接阶段，生产部署需确保模型源可访问或预先缓存。
     """
     try:
         from docling.document_converter import DocumentConverter

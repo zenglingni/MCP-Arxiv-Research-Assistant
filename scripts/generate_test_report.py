@@ -56,6 +56,16 @@ FIXED_DEFECTS = [
         "会话状态损坏时降级恢复；新增 error_detail 兼容 422 列表错误；API 地址环境变量化",
     },
     {
+        "area": "网络超时与依赖下载",
+        "issue": "arxiv.Client 底层 requests 未设置 timeout 且默认重试 3 次，arXiv 不可达时检索挂起数分钟；"
+        "/research 无整体超时导致 Streamlit 300 秒 Read timed out；docling_server 未加载 .env，"
+        "HuggingFace 不可达时首次模型下载长期阻塞在 SYN_SENT",
+        "fix": "arxiv_server 注入 ARXIV_REQUEST_TIMEOUT=15s 与 ARXIV_NUM_RETRIES=1；"
+        "client_server 使用 asyncio.wait_for 设置 RESEARCH_TIMEOUT=120s 并映射为脱敏 502；"
+        "docling_server 启动时加载 .env 并支持 HF_ENDPOINT 镜像下载模型；"
+        "补充对应单测、配置模板与 README 排错文档",
+    },
+    {
         "area": "配置与部署",
         "issue": "requirements 中 dotenv 包名错误；Dockerfile.client 重复声明依赖；"
         "Dockerfile 将 .env 烘焙进镜像；langgraph.json 指向不存在的模块；"

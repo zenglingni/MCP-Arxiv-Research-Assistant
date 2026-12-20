@@ -1,12 +1,13 @@
 """client_server 单元测试。
 
 覆盖请求模型校验、MCP 地址与模型配置读取、消息内容序列化、
-``process_prompt`` 依赖注入链路，以及 FastAPI ``/health``、``/research``
-接口的状态码映射与错误信息脱敏。
+``process_prompt`` 依赖注入链路与整体超时保护，以及 FastAPI ``/health``、
+``/research`` 接口的状态码映射与错误信息脱敏。
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -427,6 +428,33 @@ async def test_process_prompt_propagates_agent_failures():
             model=object(),
             mcp_client_factory=lambda: FakeMCPClient(),
             agent_factory=lambda model, tools: agent,
+        )
+
+
+@pytest.mark.error
+@pytest.mark.core_path("client_research")
+async def test_process_prompt_times_out_when_agent_hangs(monkeypatch):
+    """异常：Agent 执行超过 RESEARCH_TIMEOUT 时快速失败，避免请求无限挂起。
+
+    使用远小于 1 秒的超时值并让伪 Agent 休眠 1 秒，验证 ``wait_for``
+    会及时取消挂起的 Agent 并转换为统一的 RuntimeError（供 /research
+    映射为脱敏 502），而不是让前端一直等待到自己的读超时。
+    """
+    # 运行时读取模块级 RESEARCH_TIMEOUT，monkeypatch 可快速验证超时分支。
+    monkeypatch.setattr(client_server, "RESEARCH_TIMEOUT", 0.05)
+
+    class SlowAgent:
+        async def ainvoke(self, payload, debug=False):
+            # 模拟 LLM 或 MCP 工具调用长时间无响应。
+            await asyncio.sleep(1)
+            return {"messages": []}
+
+    with pytest.raises(RuntimeError, match="timed out after 0.05 seconds"):
+        await client_server.process_prompt(
+            "hello",
+            model=object(),
+            mcp_client_factory=lambda: FakeMCPClient(),
+            agent_factory=lambda model, tools: SlowAgent(),
         )
 
 

@@ -1,7 +1,8 @@
 """arxiv_server 单元测试。
 
 覆盖 Article 数据模型转换与格式化、搜索参数校验、arxiv 客户端调用过滤、
-异步 MCP 工具的正常/空结果/依赖异常处理，以及服务端口配置校验。
+请求超时/重试配置注入与环境变量校验、异步 MCP 工具的正常/空结果/依赖异常
+处理，以及服务端口配置校验。
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import importlib
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 import arxiv_server
 from app_config import ConfigurationError
@@ -136,8 +138,34 @@ def test_validate_search_arguments_rejects_invalid(query, max_results):
 
 
 # ---------------------------------------------------------------------------
-# get_articles_content
+# build_arxiv_client / get_articles_content
 # ---------------------------------------------------------------------------
+@pytest.mark.positive
+@pytest.mark.core_path("arxiv_search")
+def test_build_arxiv_client_injects_timeout_and_retries(monkeypatch):
+    """正向：为 arxiv 客户端注入请求超时与最大重试次数。
+
+    通过替换 ``requests.Session.get`` 捕获参数，验证 partial 确实将默认
+    ``timeout`` 传递到底层请求，同时校验 ``num_retries`` 生效。
+    """
+    captured: dict = {}
+
+    def fake_get(self, url, **kwargs):
+        # 模拟 arxiv.Client 内部通过 session.get 发起的查询请求。
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return "fake-response"
+
+    monkeypatch.setattr(requests.Session, "get", fake_get)
+    client = arxiv_server.build_arxiv_client()
+
+    assert client.num_retries == arxiv_server.ARXIV_NUM_RETRIES
+    assert client._session.get("https://example.test/query") == "fake-response"
+    assert captured["url"] == "https://example.test/query"
+    # 配置只在 build_arxiv_client 中注入一次，请求时必须带上 timeout。
+    assert captured["kwargs"] == {"timeout": arxiv_server.ARXIV_REQUEST_TIMEOUT}
+
+
 @pytest.mark.positive
 @pytest.mark.core_path("arxiv_search")
 def test_get_articles_content_filters_results_without_pdf(monkeypatch, raw_arxiv_results):
@@ -153,7 +181,7 @@ def test_get_articles_content_filters_results_without_pdf(monkeypatch, raw_arxiv
         def __init__(self, **kwargs):
             captured["kwargs"] = kwargs
 
-    monkeypatch.setattr(arxiv_server.arxiv, "Client", lambda: FakeClient())
+    monkeypatch.setattr(arxiv_server, "build_arxiv_client", lambda: FakeClient())
     monkeypatch.setattr(arxiv_server.arxiv, "Search", FakeSearch)
 
     articles = arxiv_server.get_articles_content("  transformers ", 3)
@@ -181,7 +209,7 @@ def test_get_articles_content_returns_empty_when_no_pdf_links(monkeypatch):
         def results(self, search):
             return [result_without_pdf]
 
-    monkeypatch.setattr(arxiv_server.arxiv, "Client", lambda: FakeClient())
+    monkeypatch.setattr(arxiv_server, "build_arxiv_client", lambda: FakeClient())
     monkeypatch.setattr(
         arxiv_server.arxiv, "Search", lambda **kwargs: SimpleNamespace(**kwargs)
     )
@@ -199,7 +227,7 @@ def test_get_articles_content_validates_before_network(monkeypatch):
         client_called["count"] += 1
         return SimpleNamespace()
 
-    monkeypatch.setattr(arxiv_server.arxiv, "Client", fake_client)
+    monkeypatch.setattr(arxiv_server, "build_arxiv_client", fake_client)
     with pytest.raises(ValueError):
         arxiv_server.get_articles_content("", 5)
     assert client_called["count"] == 0
@@ -295,6 +323,39 @@ def test_server_defaults_match_expected_port():
     """正向：默认监听地址与端口符合文档约定。"""
     assert arxiv_server.SERVER_HOST == "0.0.0.0"
     assert arxiv_server.SERVER_PORT == 8000
+
+
+@pytest.mark.boundary
+def test_arxiv_client_env_overrides_are_loaded(monkeypatch):
+    """边界：环境变量可覆盖 arXiv 请求超时与重试次数。"""
+    monkeypatch.setenv("ARXIV_REQUEST_TIMEOUT", "5.5")
+    monkeypatch.setenv("ARXIV_NUM_RETRIES", "2")
+    try:
+        # 配置常量在模块导入时读取，需 reload 触发重新解析环境变量。
+        reloaded = importlib.reload(arxiv_server)
+        assert reloaded.ARXIV_REQUEST_TIMEOUT == 5.5
+        assert reloaded.ARXIV_NUM_RETRIES == 2
+    finally:
+        monkeypatch.delenv("ARXIV_REQUEST_TIMEOUT", raising=False)
+        monkeypatch.delenv("ARXIV_NUM_RETRIES", raising=False)
+        importlib.reload(arxiv_server)
+
+
+@pytest.mark.error
+@pytest.mark.parametrize(
+    ("env_name", "env_value"),
+    [("ARXIV_REQUEST_TIMEOUT", "0"), ("ARXIV_NUM_RETRIES", "-1")],
+)
+def test_arxiv_client_rejects_invalid_env(monkeypatch, env_name, env_value):
+    """异常：非法超时/重试配置在模块加载阶段快速失败。"""
+    monkeypatch.setenv(env_name, env_value)
+    try:
+        # 0 秒超时或负数重试属于非法范围，应在导入时抛 ConfigurationError。
+        with pytest.raises(ConfigurationError):
+            importlib.reload(arxiv_server)
+    finally:
+        monkeypatch.delenv(env_name, raising=False)
+        importlib.reload(arxiv_server)
 
 
 @pytest.mark.boundary

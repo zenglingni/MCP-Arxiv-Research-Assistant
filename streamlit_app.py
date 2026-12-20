@@ -16,6 +16,8 @@ import streamlit as st
 from app_config import get_env_float, get_env_str
 
 DEFAULT_API_URL = "http://localhost:8080/research"
+# 前端读超时应大于后端 RESEARCH_TIMEOUT（默认 120 秒），这样后端超时后
+# 返回的 502 错误详情能先被前端接收并展示，而不是先触发前端的 Read timed out。
 DEFAULT_REQUEST_TIMEOUT = 300.0
 
 API_URL = get_env_str("RESEARCH_API_URL", DEFAULT_API_URL)

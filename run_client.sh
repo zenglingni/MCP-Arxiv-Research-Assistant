@@ -2,4 +2,10 @@
 # 启动 FastAPI 客户端服务（默认监听 0.0.0.0:8080，可通过 CLIENT_HOST/PORT 覆盖）
 set -euo pipefail
 cd "$(dirname "$0")"
-exec python client_server.py
+# 优先使用项目虚拟环境中的解释器，未创建 .venv 时回退到系统 python3
+if [[ -x ".venv/bin/python" ]]; then
+  PY=".venv/bin/python"
+else
+  PY="python3"
+fi
+exec "$PY" client_server.py "$@"

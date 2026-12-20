@@ -6,6 +6,8 @@
 2. 提供跨测试复用的 Mock 数据/fixture（统一来源于 ``tests/fixtures``）；
 3. 在会话结束时把用例执行结果与标记写入 ``reports/test_results.json``，
    供质量门禁脚本校验“用例通过情况 + 核心路径正/边/异常场景覆盖”。
+   该文件只允许全量运行覆盖，定向执行（``-m`` / ``-k`` / 指定文件）不会
+   破坏最近一次正式门禁数据。
 """
 
 from __future__ import annotations
@@ -93,8 +95,32 @@ def pytest_runtest_logreport(report) -> None:
         entry["error"] = str(report.longrepr)[-2000:]
 
 
+def _should_write_formal_results(config) -> bool:
+    """判断当前是否为全量测试运行。
+
+    仅全量测试写入 ``reports/test_results.json``，避免 ``-m`` / ``-k`` /
+    指定测试文件或 xdist worker 等定向执行覆盖正式门禁数据。
+    """
+    # -m / -k 等表达式只执行用例子集，不能覆盖正式全量门禁数据。
+    if getattr(config.option, "markexpr", "") or getattr(config.option, "keyword", ""):
+        return False
+    # pytest-xdist 的 worker 只负责分片执行，由主进程汇总后再统一写文件。
+    if hasattr(config, "workerinput"):
+        return False
+    # 命令行出现非 '-' 开头的参数时，说明指定了目录/文件/nodeid，属于定向执行。
+    for arg in config.invocation_params.args:
+        if not str(arg).startswith("-"):
+            return False
+    return True
+
+
 def pytest_sessionfinish(session, exitstatus) -> None:
-    """会话结束：输出结果 JSON 供质量门禁与报告生成脚本消费。"""
+    """会话结束：输出结果 JSON 供质量门禁与报告生成脚本消费。
+
+    仅全量运行写入；定向执行提前返回，保留最近一次全量运行的数据。
+    """
+    if not _should_write_formal_results(session.config):
+        return
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     tests: list[dict[str, Any]] = []
     for meta in _collected_manifest:

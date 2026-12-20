@@ -94,16 +94,32 @@ FastAPI Client (client_server.py, 端口 8080)
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `ARXIV_SERVER_HOST` / `ARXIV_SERVER_PORT` | `0.0.0.0` / `8000` | arXiv MCP 监听地址与端口 |
+| `ARXIV_REQUEST_TIMEOUT` | `15` | arXiv API 单次请求超时（秒，>= 1），避免网络不通时长时间挂起 |
+| `ARXIV_NUM_RETRIES` | `1` | arXiv API 最大重试次数（0~10） |
 | `DOCLING_SERVER_HOST` / `DOCLING_SERVER_PORT` | `0.0.0.0` / `8001` | DocLing MCP 监听地址与端口 |
 | `CLIENT_HOST` / `CLIENT_PORT` | `0.0.0.0` / `8080` | FastAPI 监听地址与端口 |
+| `RESEARCH_TIMEOUT` | `120` | 单次 `/research` 整体执行超时（秒，>= 1），覆盖 LLM 规划与全部 MCP 工具调用；应小于 `RESEARCH_API_TIMEOUT` |
 | `ARXIV_SERVER_URL` | `http://localhost:8000/sse` | Client 访问 arXiv MCP 的地址（Compose 注入服务名） |
 | `DOCLING_SERVER_URL` | `http://localhost:8001/sse` | Client 访问 DocLing MCP 的地址（Compose 注入服务名） |
 | `RESEARCH_API_URL` | `http://localhost:8080/research` | Streamlit 访问 FastAPI 的地址 |
 | `RESEARCH_API_TIMEOUT` | `300` | Streamlit 请求超时（秒，>= 1） |
 | `DOCLING_ALLOWED_HOSTS` | 空 | DocLing SSRF 白名单（逗号分隔，如 `arxiv.org,export.arxiv.org`） |
+| `HF_ENDPOINT` | 官方 `https://huggingface.co` | DocLing 首次解析 PDF 时下载模型的 HuggingFace 地址；国内网络可设为 `https://hf-mirror.com` |
 | `PIP_INDEX_URL` | 官方源 | Docker 构建时 PyPI 镜像源（国内可用清华源） |
 | `PYTORCH_CPU_INDEX_URL` / `PYTORCH_CPU_FIND_LINKS` | 官方 CPU 源 | DocLing 镜像构建 PyTorch CPU 轮子镜像 |
 | `PIP_FIND_LINKS` | 空 | DocLing 镜像离线 wheel 缓存目录/HTTP 地址 |
+
+### 2.3 超时与网络保护机制
+
+一次 `/research` 请求会串联 DeepSeek LLM、arXiv 与 DocLing 多个外部依赖。为避免任一上游网络异常导致请求无限挂起，项目设置了三层超时：
+
+| 层级 | 配置项 | 默认值 | 超时后的行为 |
+| --- | --- | --- | --- |
+| arXiv 单次 HTTP 请求 | `ARXIV_REQUEST_TIMEOUT` / `ARXIV_NUM_RETRIES` | 15 秒 / 1 次 | 为 `arxiv.Client` 的 `requests.Session` 注入 connect/read 超时并限制重试，检索快速失败并由 MCP 工具包装为可读错误 |
+| `/research` 整体执行 | `RESEARCH_TIMEOUT` | 120 秒 | `asyncio.wait_for` 覆盖 LLM 规划与全部 MCP 工具调用，超时后取消协程并返回脱敏的 HTTP 502 |
+| Streamlit 前端请求 | `RESEARCH_API_TIMEOUT` | 300 秒 | 前端读超时仅作为最后兜底；因其大于后端 `RESEARCH_TIMEOUT`，正常情况下会先收到后端返回的 502 错误并由界面展示 |
+
+> DocLing 首次解析 PDF 时会从 HuggingFace 下载约 505 MB 模型（`ds4sd/docling-models`，revision `v2.1.0`）并缓存到 `~/.cache/huggingface`。若当前网络无法访问 `huggingface.co`（连接可能长期停留在 `SYN_SENT`），在 `.env` 设置 `HF_ENDPOINT=https://hf-mirror.com` 并重启 `docling_server.py`；模型只需下载一次，后续转换直接命中本地缓存。
 
 ---
 
@@ -156,14 +172,17 @@ cp .env.template .env
 DEEPSEEK_API_KEY=你的DeepSeek密钥
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 DEEPSEEK_MODEL=deepseek-chat
+# 国内网络无法访问 huggingface.co 时启用镜像（DocLing 首次解析需下载模型）
+HF_ENDPOINT=https://hf-mirror.com
 ```
 
 > 安全提示：`.env` 已被 `.gitignore` 忽略，**不要提交到 Git**；`.env.template` 只保留占位符。
 > 如需局域网/容器外访问其他主机上的 MCP 服务，可额外设置 `ARXIV_SERVER_URL` / `DOCLING_SERVER_URL`。
+> `arxiv_server.py`、`docling_server.py`、`client_server.py` 都会在启动时加载 `.env`；修改超时、镜像等配置后需重启对应服务。
 
 ### 步骤 4：启动项目（本地开发方式，4 个终端）
 
-确保已 `source .venv/bin/activate`，分别在 4 个终端启动（或在后台运行）：
+启动脚本会自动优先使用 `.venv` 中的解释器（也可手动执行 `source .venv/bin/activate` 后运行），分别在 4 个终端启动：
 
 ```bash
 # 终端 1：arXiv MCP 服务（默认 0.0.0.0:8000，SSE 端点 /sse）
@@ -196,9 +215,11 @@ curl http://localhost:8080/health
 # 期望：{"status":"ok"}
 
 # 2) 发起一次研究请求（会真实调用 DeepSeek + arXiv + DocLing）
-curl -s -X POST http://localhost:8080/research \
+curl -m 130 -s -X POST http://localhost:8080/research \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "请检索关于 retrieval augmented generation 的近期论文并总结一篇"}' | python -m json.tool
+# 若约 120 秒返回 HTTP 502，说明已触发后端 RESEARCH_TIMEOUT 保护；请结合
+# client_server.py / docling_server.py 终端日志定位具体上游超时原因
 
 # 3) 浏览器打开 Streamlit UI
 open http://localhost:8501
@@ -282,6 +303,8 @@ make test-performance   # 性能测试：tests/performance/
 .venv/bin/python -m pytest -k deepseek -q
 ```
 
+> 注：分层/单文件/关键字执行会把 `reports/pytest-report.html` 更新为当前子集，但不会覆盖全量门禁数据 `reports/test_results.json`；查看完整 HTML 报告前请先执行一次全量 `make test`。
+
 ### 步骤 4：单独校验门禁 / 生成正式测试报告
 
 ```bash
@@ -357,7 +380,7 @@ make hooks
 | GET | `/health` | - | `{"status": "ok"}` | 存活探针 |
 | POST | `/research` | `{"prompt": "..."}`（1~8000 字符，非空白） | `{"messages": [{"human": "..."}, {"ai": "..."}]}` | 调用 ReAct Agent 完成研究问答 |
 
-错误码：`422` 请求校验失败；`503` 缺少 `DEEPSEEK_API_KEY` 等配置；`502` Agent/上游执行失败（响应脱敏，不泄漏堆栈与密钥）。
+错误码：`422` 请求校验失败；`503` 缺少 `DEEPSEEK_API_KEY` 等配置；`502` Agent/上游执行失败或整体执行超过 `RESEARCH_TIMEOUT`（约 120 秒）时返回，响应已脱敏，不泄漏堆栈与密钥。
 
 ### MCP 工具
 
@@ -374,9 +397,9 @@ make hooks
 ### 模块职责速查
 
 - `app_config.py`：`get_env_str/int/float`，统一空白回退、范围校验与 `ConfigurationError`，错误信息不泄漏取值；
-- `arxiv_server.py`：`validate_search_arguments`、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
-- `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`、`first_lines`、两个 MCP 工具；`docling`/`tiktoken` 懒加载并缓存；
-- `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入）与 FastAPI 路由；
+- `arxiv_server.py`：`validate_search_arguments`、`build_arxiv_client`（注入 `ARXIV_REQUEST_TIMEOUT` 与 `ARXIV_NUM_RETRIES`）、`get_articles_content`、MCP 工具 `search_arxiv`；同步网络调用通过 `asyncio.to_thread` 隔离；
+- `docling_server.py`：`validate_article_url`（SSRF 防护）、`get_document_converter`（首次转换下载并缓存模型）、`first_lines`、两个 MCP 工具；启动时加载 `.env`，`docling`/`tiktoken` 懒加载并缓存；
+- `client_server.py`：`get_model`（DeepSeek）、`build_mcp_client`、`format_messages`、`process_prompt`（支持依赖注入与 `RESEARCH_TIMEOUT` 整体超时）与 FastAPI 路由；
 - `streamlit_app.py`：纯函数 `query_research_assistant`、`build_message_history`、`extract_ai_response`、`error_detail` 与界面 `main`。
 
 ### 常见问题
@@ -384,10 +407,13 @@ make hooks
 | 现象 | 原因与处理 |
 | --- | --- |
 | `/research` 返回 503 且提示 `DEEPSEEK_API_KEY` | `.env` 未配置或为空白；在 `.env` 中设置 `DEEPSEEK_API_KEY` 后重启 `client_server.py` |
+| Streamlit 报 `Error connecting to API: ... Read timed out. (read timeout=300.0)` | 后端在 300 秒内未返回；先确认四个服务已重启并加载最新超时配置，再用 `curl -m 8 -o /dev/null -w '%{http_code}\n' 'https://export.arxiv.org/api/query?search_query=all:electron&max_results=1'` 检查 arXiv 是否可达；若卡在 DocLing 首次模型下载见下一行。重启后即使上游异常，`/research` 也会在 `RESEARCH_TIMEOUT`（默认 120 秒）内返回脱敏 502 |
+| 修改代码或 `.env` 后行为没有变化 | 本地四个服务都是常驻进程，且超时/镜像等配置在模块导入时读取；先执行 `bash kill_all.sh`，再重新启动 `run_*.sh` 对应服务 |
 | 日志提示 `ModuleNotFoundError: No module named 'docling'` | 未安装可选依赖；执行 `pip install -r requirements-docling.txt` |
-| 本地运行脚本找不到 `python`/`streamlit` | 未激活虚拟环境；先执行 `source .venv/bin/activate` |
+| 本地运行脚本找不到 `python`/`streamlit` | 启动脚本会自动优先使用 `.venv`；若 `.venv` 不存在或依赖缺失，执行 `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt` |
 | Docker 构建依赖下载缓慢 | 在 `.env` 设置 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple` 等镜像变量后重建 |
 | DocLing 抓取被 SSRF 策略拦截 | 仅允许公网地址；如确需访问特定主机，通过 `DOCLING_ALLOWED_HOSTS` 显式放行 |
+| 首次解析 PDF 卡住或极慢 | DocLing 首次转换需从 HuggingFace 下载约 505 MB 模型（`ds4sd/docling-models` v2.1.0）并缓存到 `~/.cache/huggingface`；若 `huggingface.co` 不可达或解析到异常 IP（进程出现大量 `SYN_SENT`），在 `.env` 设置 `HF_ENDPOINT=https://hf-mirror.com` 后重启 `docling_server.py`，也可提前执行 `HF_ENDPOINT=https://hf-mirror.com .venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('ds4sd/docling-models', revision='v2.1.0')"` 预下载模型 |
 | 端口冲突 | 通过 `ARXIV_SERVER_PORT` / `DOCLING_SERVER_PORT` / `CLIENT_PORT` 调整，或执行 `bash kill_all.sh` |
 
 ### 安全注意事项
