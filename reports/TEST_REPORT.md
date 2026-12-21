@@ -1,6 +1,6 @@
 # MCP Arxiv Research Assistant 正式测试报告
 
-- 生成时间：2026-12-20 12:23:41 UTC
+- 生成时间：2026-12-21 11:44:14 UTC
 - 报告数据来源：pytest 全量执行结果（pytest_exitstatus=0，用例总数 357）
 - 门禁清单版本：1.0
 
